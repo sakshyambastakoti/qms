@@ -1,0 +1,371 @@
+---
+
+## 1. Core Principle & How It Actually Works
+
+### Layer 1â€“2: Two Radios & RF Separation
+
+Each adapter holds its own MAC address, WPA2 association, and Wi-Fi profile. Because the two antennas sit next to the same PC, poor radio hygiene causes packet drops during live audio:
+
+* **Split the frequency bands:** Connect the office adapter to **5 GHz** whenever the office router supports it. Standard ESP32, ESP32-S3, and ESP32-C3 chips operate on **2.4 GHz**, so the two radios never compete for airtime.
+* **Separate channels if 2.4 GHz only:** Place the ESP on the farthest non-overlapping channel from the office router (channels 1, 6, and 11). If the office uses channel 1, put the ESP on channel 11.
+* **Use a USB 2.0 port and a short extension cable:** Active USB 3.0 ports radiate broadband noise around 2.4 GHz. Placing the USB dongle on a 0.5â€“1 m USB 2.0 extension cable also avoids adjacent-antenna desense from the PC's internal Wi-Fi card.
+
+### Layer 3: Multihoming & Longest-Prefix Match
+
+When both adapters are up without bridging, the PC acts as a **multihomed host** with **IP forwarding disabled** (the default on Windows, Linux, and macOS). The two networks cannot pass packets to each other; only apps running on the PC itself can talk to both.
+
+Every outbound packet is checked against the OS routing table using **longest-prefix match** (most specific subnet mask wins):
+
+| Destination Network | Prefix | Gateway | Outgoing Interface | What Matches |
+| --- | --- | --- | --- | --- |
+| `192.168.147.0` | `/24` | On-link (none) | `ESP-LINK` (`192.168.147.2`) | Only the ESP (`192.168.147.1`). Wins because `/24` is more specific than `/0`. |
+| `192.168.1.0` | `/24` | On-link (none) | `Wi-Fi` (office DHCP) | Office LAN devices, printers, local ticketing server. |
+| `0.0.0.0` | `/0` | `192.168.1.1` | `Wi-Fi` (office DHCP) | Everything else (internet). |
+
+* **Why `192.168.147.0/24`:** Avoids collisions with `192.168.0.x`, `192.168.1.x`, `10.0.0.x`, and the ESP default `192.168.4.x`.
+* **Why blank gateway and DNS:** If `ESP-LINK` receives a default gateway (`0.0.0.0/0`), Windows can accidentally try sending internet traffic or DNS lookups into the ESP, stalling the browser. Setting a static IP with **no gateway and no DNS** on the PC (plus suppressing **DHCP Option 3** on the ESP as defense-in-depth) eliminates that failure mode.
+* **High interface metric:** Assigning `ESP-LINK` a metric like `500` (higher number equals lower priority) adds a second safeguard so Windows always prefers the office adapter for general resolution and metrics.
+
+### Windows Connection Manager (WCM) Quirks
+
+Windows includes **Windows Connection Manager (WCM)**, which actively tries to drop "redundant" or unauthorized connections:
+
+* **`fMinimizeConnections`:** Enabled by default on Windows to reduce simultaneous connections. Value `1` blocks new automatic internet connections while a preferred one is active, `2` keeps cellular exceptions, and `3` blocks even **manual** Wi-Fi whenever Ethernet is plugged in. Setting this to `0` (Disabled) stops WCM from dropping simultaneous adapters.
+* **`fBlockNonDomain` (Critical for banks/offices):** If the counter PC is joined to an Active Directory domain, the policy *Prohibit connection to non-domain networks when connected to domain authenticated network* immediately disconnects the second Wi-Fi adapter when connecting to an outside SSID. It must be disabled (`0`) â€” and if enforced by domain Group Policy, the client's IT team must exempt the counter PC.
+* **Asynchronous `netsh` feedback:** On Windows, `netsh wlan connect` prints *"Connection request was completed successfully"* even when the target SSID is out of range or fails to associate. Your watchdog script must verify actual connectivity via an HTTP health check or `netsh wlan show interfaces`, never by checking the command's return text.
+
+### Clean URL & Browser Microphone Access
+
+Modern browsers block `navigator.mediaDevices.getUserMedia()` (the microphone API) on plain `http://` LAN IPs and normal domain names. However, under the W3C Secure Contexts spec, Chromium (Chrome/Edge) and Firefox treat `http://localhost`, `[http://127.0.0.1](http://127.0.0.1)`, and `*.localhost` (such as `[http://displaysystem.localhost:8787](http://displaysystem.localhost:8787)`) as **potentially trustworthy secure contexts**.
+
+* **Zero HTTPS cert headaches:** Staff get a clean, branded URL with full microphone access, zero `hosts` file edits, and zero self-signed certificate warnings.
+* **Literal `.com` alternative:** If the client strictly requires `displaysystem.company.com`, plain HTTP will break the microphone. You must map it to `127.0.0.1` via `hosts` (or local DNS) and install a locally trusted root certificate generated with `mkcert`.
+
+### Audio Architecture (Why Web Speech API Fails Here)
+
+The browser's built-in `speechSynthesis` (Web Speech API) plays directly to the PC's sound card and cannot export raw audio bytes to stream over a network to an ESP32. Instead, standardize on **16 kHz, 16-bit signed little-endian mono PCM** across the entire system:
+
+* **Bandwidth:** `16,000 Ã— 2 bytes = 32,000 bytes/sec` (**256 kbps**) â€” roughly 1% of a single-hop 2.4 GHz Wi-Fi 4 link.
+* **No decoding on the ESP:** The ESP writes incoming PCM straight into I2S DMA buffers. Zero MP3/Opus CPU load, instant start, and minimal RAM.
+* **Three audio paths on the PC:**
+1. **Automated token announcements (selectable voices):** Generate or cache offline PCM/WAV files on the PC â€” using **Piper TTS** (natural offline neural voices, multiple speakers), Windows built-in **SAPI5** (`System.Speech`), or **pre-recorded studio voice packs** concatenated on the fly (e.g., `chime.pcm` + `token_number.pcm` + `300.pcm` + `43.pcm`, which gives the cleanest Nepali and English pronunciation with zero internet).
+2. **Record-and-verify mode:** Browser captures audio via `getUserMedia`, encodes/buffers locally, plays it back on the PC so staff can verify it, and on confirm sends it to the local bridge. The bridge normalizes volume, resamples to 16 kHz mono PCM, and streams it to the ESP.
+3. **Live real-time mode:** Browser uses an `AudioWorkletNode` to capture and downsample mic audio into **40 ms frames** (640 samples = 1,280 bytes, 25 frames/sec) over a WebSocket. The ESP fills a **160 ms jitter ring buffer** (4 frames, ~5 KB) before releasing audio to I2S, absorbing normal 2.4 GHz Wi-Fi micro-stutters. If the proxy queue backs up past ~250 ms during a brief stall, the proxy **drops old frames** instead of letting delay pile up. Enable `tx_desc_auto_clear = true` on the ESP32 I2S driver so silence plays instead of a repeating buzz if data runs dry.
+
+
+
+### Stateless, Power-Cut-Proof Design
+
+* **No database anywhere:** The existing ticketing system remains the single source of truth.
+* **Zero flash writes during operation:** Token numbers live strictly in ESP32 RAM. Pulling the plug mid-update cannot corrupt flash or NVS. Only Wi-Fi credentials, MAC allowlist, and the PIN hash are stored in NVS during initial provisioning.
+* **Idempotent exact numbers:** The PC sends `"343"`, never `"+1"`. Sending `"343"` twice displays `"343"` twice without drifting. Attach a unique `request_id` (UUID or timestamp) so network retries are ignored for duplicate audio playback while still confirming display state.
+* **Clean boot & watchdog:** On boot, the ESP clears the display to `---` (never a stale fake number like `000`). A 5-second hardware Task Watchdog Timer (TWDT) forces a clean reboot (under 2 seconds) if any task locks up.
+
+---
+
+## 2. System Architecture & Planning
+
+### End-to-End Data Flow
+
+* **UI to Bridge:** Existing ticketing workflow / Staff browser (`[http://displaysystem.localhost:8787](http://displaysystem.localhost:8787)`) â†’ `127.0.0.1:8787` (HTTP + WebSocket, never leaves the PC).
+* **Bridge to ESP:** Local bridge attaches `X-Session-Token` (obtained via PIN challenge-response) â†’ routes over `ESP-LINK` (`192.168.147.2`) â†’ ESP32 SoftAP (`192.168.147.1`).
+* **ESP Internal:** Core 0 (Wi-Fi, lwIP, HTTP/WebSocket server, auth, JSON parser) â†’ FreeRTOS queue / 32 KB PCM ring buffer â†’ Core 1 (I2S DMA â†’ speaker amp, plus display refresh).
+* **Office Traffic (Isolated):** Browser / ticketing app / internet â†’ routes over `Wi-Fi` (office adapter) â†’ office router. Never touches `ESP-LINK`.
+
+### Hardware Bill of Materials (BOM)
+
+| Component | Recommended Spec | Notes |
+| --- | --- | --- |
+| **Microcontroller** | **ESP32-S3 DevKitC-1** (e.g., N8R8 with PSRAM) | **Best pick.** Dual-core, hardware crypto, optional PSRAM for buffering full clips, and dedicated LCD_CAM peripheral if driving HUB75 LED matrices alongside I2S. *Fallback:* ESP32-WROOM-32 (dual-core, stream via 32 KB ring buffer). **Skip ESP8266** (single core, weak concurrency). |
+| **USB Wi-Fi Dongle** | External-antenna adapter (e.g., TP-Link Archer T2U Plus or TL-WN722N v2/v3, Realtek/MediaTek chipset) | Avoid cheap unbranded nano dongles; they overheat and drop links during 8-hour shifts. |
+| **USB Extension Cable** | 0.5â€“1.0 m shielded USB 2.0 male-to-female | Moves dongle away from USB 3.0 interference and the internal Wi-Fi antenna. |
+| **Audio Amp + Speaker** | **MAX98357A** I2S Class-D mono amp + 4 ohm 3â€“5 W speaker | Built-in DAC + amp, no MCLK pin needed; delivers ~3.2 W into 4 ohm or ~1.8 W into 8 ohm at 5 V. *For large/noisy halls:* swap to a **PCM5102A** I2S DAC feeding a 12 V PAM8610/TPA3116 amp or the office's existing PA amp line-in. |
+| **Display Module** | P10 HUB12/HUB75 LED matrix, or large common-anode 7-segment LEDs + TPIC6B595 drivers | Abstract behind one function `display_set_token(const char* text)` so hardware can change without rewriting networking or audio. |
+| **Power Supply** | Dedicated regulated **5 V 3 A** SMPS (or 5 V 5â€“10 A for multi-panel P10 displays) | Add a **470â€“1000 ÂµF** electrolytic capacitor across `VIN` and `GND` near the MAX98357A to stop brownouts and hiss. |
+
+### Software Stack
+
+| Tier | Choice | Responsibility |
+| --- | --- | --- |
+| **ESP32 Firmware** | Arduino-ESP32 3.x or ESP-IDF 5.x (C++) | SoftAP + Option 3 suppression, MAC allowlist, PIN challenge-response auth, REST + WebSocket endpoints, ring buffer, I2S output, display driver, TWDT. |
+| **PC Local Bridge** | **Go** (single ~8 MB `.exe`, zero runtime) or **Node.js** (minimal deps: `ws`) | Serves browser UI on `127.0.0.1:8787`, holds encrypted PIN secret, proxies commands to `192.168.147.1`, runs Wi-Fi reconnect watchdog, concatenates/synthesizes offline voice PCM. Managed as a Windows Service via **NSSM** (auto-starts before login, auto-restarts on crash). |
+| **Browser UI** | Vanilla HTML, CSS, JavaScript + `AudioWorklet` | Zero frameworks, opens instantly, bookmarked or launched as a borderless app window (`msedge --app=[http://displaysystem.localhost:8787](http://displaysystem.localhost:8787)`). |
+
+### Four-Layer Security Model
+
+1. **Wi-Fi Layer (L2):** WPA2-PSK (AES-CCMP only â€” avoid WPA3 transition mode if using older USB dongles), 16+ character random passphrase unique per counter, `max_connection = 1`. Keep the SSID **visible** (hidden SSIDs add no real security and hurt Windows auto-reconnect). On the ESP, check the connecting client's MAC address on `ARDUINO_EVENT_WIFI_AP_STACONNECTED` and immediately call `esp_wifi_deauth_sta(aid)` if it does not match the USB dongle's burned-in MAC.
+2. **Localhost Boundary:** Bind the PC bridge strictly to `127.0.0.1` (never `0.0.0.0`) so nobody else on the office LAN can reach it. Reject any HTTP or WebSocket request whose `Host` header is not `displaysystem.localhost:8787` or whose `Origin` does not match, blocking cross-site and DNS rebinding attacks.
+3. **PIN-Protected ESP API (No Plaintext PIN on the Wire):** Because the hop to the ESP is plain HTTP over WPA2, never send the raw PIN as `?pin=1234` or a static header.
+* Store a random 16-byte `salt` and `secret = SHA256(pin + salt)` in ESP32 NVS.
+* Client calls `GET /api/challenge` â†’ ESP returns a one-time 16-byte random `nonce` (expires in 15 seconds).
+* Client computes `HMAC-SHA256(secret, nonce)` and submits it to `POST /api/auth` â†’ ESP checks using a **constant-time comparison** (`mbedtls_platform_zeroize` / `CRYPTO_memcmp` equivalent) and returns a random 32-byte RAM-only `X-Session-Token`.
+* **Brute-force lockout:** 5 failed attempts lock `/api/auth` for 60 seconds (doubling up to 10 minutes on repeated lockouts).
+
+
+4. **Hands-Free Power-Cut Auth vs. Staff Lock:** Store the PIN/secret on the PC encrypted via **Windows DPAPI** (or an Admin/SYSTEM-only ACL file) so the bridge re-authenticates automatically after a power cut without interrupting staff. If you also want to stop walk-up tampering at an unattended desk, add an optional shift-start PIN screen in the browser UI.
+
+### API Contract (ESP32 at `192.168.147.1`)
+
+| Method / Endpoint | Auth Required | Purpose |
+| --- | --- | --- |
+| `GET /api/health` | No | Returns `{"ok":true,"token":"343","uptime_s":412,"audio_busy":false}` for watchdog and UI status badge. |
+| `GET /api/challenge` | No (rate-limited) | Issues a one-time 15-second `nonce` and public `salt` for PIN login. |
+| `POST /api/auth` | HMAC proof | Validates HMAC-SHA256 against stored `secret`; returns `{"session_token":"..."}` in RAM. |
+| `POST /api/token` | `X-Session-Token` | Updates display to exact token string; rejects duplicate `request_id` replay. |
+| `POST /api/audio/clip` | `X-Session-Token` | Streams raw 16 kHz 16-bit mono PCM (for automated voice announcements or record-and-verify clips). |
+| `WS /ws/audio?token=...` | `X-Session-Token` (or first-frame auth) | Binary 40 ms PCM frames for live real-time speaking. Passing token in the first JSON frame avoids URL logging. |
+
+Example `POST /api/token` payload:
+
+```json
+{
+  "request_id": "20261216-143205-881",
+  "token": "343",
+  "counter": "01",
+  "flash": true
+}
+
+```
+
+*(Keep `token` as a string, not an integer, so prefixed tokens like `A12` or `B045` work without changing the protocol.)*
+
+### Performance & Recovery Targets
+
+| Metric | Target |
+| --- | --- |
+| Token button â†’ LED display update | Under 40 ms |
+| Token update â†’ automated voice start | Under 120 ms |
+| Live mic â†’ speaker end-to-end latency | 180â€“240 ms (includes 160 ms jitter buffer) |
+| ESP32 power-cut â†’ display ready (`---`) + SoftAP up | Under 2.5 s |
+| Full recovery (ESP reboot â†’ watchdog reconnect â†’ UI green) | 4â€“10 s |
+
+---
+
+## 3. Step-by-Step Execution Plan
+
+### Phase 0: Pre-Deployment Site Audit (15 min)
+
+Complete these checks on the client's counter PC before quoting or buying final hardware:
+
+1. **Check OS edition and build.** Press `Win + R`, run `winver`, and confirm Windows 10 or 11 (if macOS, switch to the USB-Ethernet + client bridge variant). *Verify:* OS name and version are recorded.
+2. **Check Active Directory domain status and admin rights.** Open PowerShell and run `systeminfo | findstr /B /C:"Domain"` and `dsregcmd /status | findstr "AzureAdJoined DomainJoined"`. *Verify:* If the PC is domain-joined, confirm the client's IT team can grant a policy exception for `fBlockNonDomain` and `fMinimizeConnections` before proceeding.
+3. **Inspect how the PC gets office internet.** Check whether it uses Ethernet or Wi-Fi (and whether that Wi-Fi is 2.4 GHz or 5 GHz). If it already uses Ethernet plus a free built-in Wi-Fi card, skip the USB dongle. *Verify:* Active adapter name, IP subnet, and Wi-Fi band/channel are noted.
+4. **Measure distance, power, and room noise.** Confirm line of sight from PC to display, locate a dedicated AC outlet near the display for the 5 V SMPS, and decide if 3 W (MAX98357A) is loud enough or if you need a larger amp / PA line-in. *Verify:* Distance is under 15 m with clear signal and a dedicated outlet exists.
+5. **Confirm how the existing ticketing system triggers "Next."** Check whether it runs as a web app, desktop `.exe`, exposes a local API/webhook, prints a token, or expects staff to press a button/hotkey in your browser overlay. *Verify:* Exact source of the new token number string is documented.
+
+---
+
+### Phase 1: Dual-Wi-Fi Bench Test (30 min â€” Before Buying Display/Amp)
+
+Test this right away using any spare ESP32 (or even a spare phone hotspot temporarily) and a USB Wi-Fi dongle to prove dual connectivity on Windows.
+
+1. **Flash a minimal SoftAP beacon to the ESP32.** Set SSID `TOK-DISPLAY-01`, strong password, IP `192.168.147.1/24`, channel `11`, `max_connection = 1`. *Verify:* The SSID appears in your phone's Wi-Fi scan list.
+2. **Plug the USB dongle into a USB 2.0 port (via extension cable).** Install the official vendor driver if Windows does not load one automatically. *Verify:* Open Quick Settings â†’ click the right arrow next to Wi-Fi; confirm both `Wi-Fi` and `Wi-Fi 2` appear in the adapter list.
+3. **Rename the second adapter and record its MAC address.** Run PowerShell **as Administrator**:
+```powershell
+Get-NetAdapter | Select-Object Name, InterfaceDescription, MacAddress, Status
+Rename-NetAdapter -Name "Wi-Fi 2" -NewName "ESP-LINK"
+
+```
+
+
+*Verify:* Save the `MacAddress` of `ESP-LINK` for your ESP32 allowlist.
+4. **Disable random hardware addresses on `ESP-LINK`.** Go to **Settings â†’ Network & internet â†’ Wi-Fi â†’ Manage known networks** (or **Hardware properties** of `ESP-LINK`) and turn **Random hardware addresses** to **Off**. *Verify:* Toggle stays Off so the MAC address never rotates and locks itself out.
+5. **Connect both adapters simultaneously and prevent cross-connecting.** Keep `Wi-Fi` on the office network. Select `ESP-LINK` in Quick Settings, connect to `TOK-DISPLAY-01`, and check **Connect automatically**. Then run:
+```powershell
+# Force ESP-LINK to auto-connect only to the ESP
+netsh wlan set profileparameter name="TOK-DISPLAY-01" interface="ESP-LINK" connectionmode=auto
+
+# Remove the ESP profile from the office adapter (ignore if not present)
+netsh wlan delete profile name="TOK-DISPLAY-01" interface="Wi-Fi"
+
+# Remove the office profile from ESP-LINK (replace OfficeSSID)
+netsh wlan delete profile name="OfficeSSID" interface="ESP-LINK"
+
+```
+
+
+*Verify:* Run `netsh wlan show interfaces` and confirm **both** `Wi-Fi` and `ESP-LINK` report `State : connected` at the same time.
+6. **Assign a static IP with blank gateway and blank DNS to `ESP-LINK`.** Run in Admin PowerShell:
+```powershell
+Set-NetIPInterface -InterfaceAlias "ESP-LINK" -Dhcp Disabled -InterfaceMetric 500
+Remove-NetIPAddress -InterfaceAlias "ESP-LINK" -AddressFamily IPv4 -Confirm:$false -ErrorAction SilentlyContinue
+New-NetIPAddress -InterfaceAlias "ESP-LINK" -IPAddress 192.168.147.2 -PrefixLength 24
+Set-DnsClientServerAddress -InterfaceAlias "ESP-LINK" -ResetServerAddresses
+Disable-NetAdapterBinding -Name "ESP-LINK" -ComponentID ms_tcpip6
+
+```
+
+
+*Verify:* Run `route print -4`. Confirm only one `0.0.0.0` default route exists (pointing to the office router), and `192.168.147.0` masks to `255.255.255.0` via `192.168.147.2` as `On-link`.
+7. **Disable Windows Connection Manager auto-disconnect policies.** Run in Admin PowerShell:
+```powershell
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WcmSvc\GroupPolicy" /v fMinimizeConnections /t REG_DWORD /d 0 /f
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WcmSvc\Local" /v fMinimizeConnections /t REG_DWORD /d 0 /f
+reg add "HKLM\SOFTWARE\Policies\Microsoft\Windows\WcmSvc\GroupPolicy" /v fBlockNonDomain /t REG_DWORD /d 0 /f
+
+```
+
+
+*(If Ethernet is used instead of `Wi-Fi` on a business laptop, also enter BIOS and disable **LAN/WLAN Switching**.)*
+*Verify:* Reboot the PC, wait 15 seconds, and check `netsh wlan show interfaces` â€” both adapters must stay connected.
+8. **Disable USB and Wi-Fi power saving.** Open **Device Manager â†’ Network adapters â†’ [USB Wi-Fi adapter] â†’ Properties â†’ Power Management** and uncheck **Allow the computer to turn off this device to save power**. Repeat under **Universal Serial Bus controllers** for all **USB Root Hub** entries. Then open **Control Panel â†’ Power Options â†’ Change plan settings â†’ Change advanced power settings â†’ USB settings â†’ USB selective suspend setting** and set to **Disabled**. *Verify:* Leave the PC idle for 2 hours and confirm `ping 192.168.147.1` still responds on the first packet.
+9. **Confirm split routing and zero forwarding.** Run:
+```powershell
+Find-NetRoute -RemoteIPAddress 8.8.8.8 | Select-Object InterfaceAlias, NextHop
+Find-NetRoute -RemoteIPAddress 192.168.147.1 | Select-Object InterfaceAlias, NextHop
+Get-NetIPInterface -AddressFamily IPv4 | Select-Object InterfaceAlias, Forwarding
+ping -n 3 8.8.8.8
+ping -n 3 192.168.147.1
+
+```
+
+
+*Verify:* `8.8.8.8` exits via `Wi-Fi`, `192.168.147.1` exits via `ESP-LINK` (`NextHop: 0.0.0.0`), `Forwarding` is `Disabled` on both, and both pings succeed.
+
+*(**Linux equivalent:** Replace steps 5â€“7 with `nmcli` â€” bind the connection to `wlan1`, disable default route, and ignore auto DNS:)*
+
+```bash
+nmcli device wifi connect "TOK-DISPLAY-01" password "YOUR_STRONG_KEY" ifname wlan1
+nmcli connection modify "TOK-DISPLAY-01" \
+  connection.interface-name wlan1 \
+  connection.autoconnect yes \
+  ipv4.method manual \
+  ipv4.addresses 192.168.147.2/24 \
+  ipv4.never-default yes \
+  ipv4.ignore-auto-dns yes \
+  ipv6.method disabled
+nmcli connection up "TOK-DISPLAY-01"
+
+```
+
+---
+
+### Phase 2: ESP32 Hardware Assembly & Firmware
+
+1. **Wire the MAX98357A (example ESP32-S3 GPIOs â€” avoid strapping, USB, and PSRAM pins):**
+| MAX98357A Pin | Connect To | Purpose |
+| --- | --- | --- |
+| `VIN` | External **5 V** SMPS rail | Main amplifier power (add 470â€“1000 ÂµF cap to `GND`) |
+| `GND` | Common **GND** (SMPS + ESP32) | Shared reference; stops hum/hiss |
+| `BCLK` | GPIO `5` | I2S bit clock |
+| `LRC` | GPIO `6` | I2S word select (left/right) |
+| `DIN` | GPIO `7` | I2S serial audio data |
+| `GAIN` | Leave floating (9 dB default) | Tie to `GND` for 12 dB if too quiet; avoid clipping |
+| `SD` | Leave floating (or GPIO `4` via 100k resistor to mute) | Optional software shutdown eliminates idle hiss |
+| Speaker `+` / `-` | 4 ohm 3â€“5 W speaker | Directly to screw terminals |
+
+
+*Verify:* Check continuity between ESP32 `GND`, MAX98357A `GND`, and SMPS `GND`, and confirm `5.0 V Â± 0.1 V` across `VIN`/`GND` with a multimeter before connecting the speaker.
+2. **Initialize SoftAP with DHCP Option 3 suppressed (defense-in-depth).** Note that Espressif's API uses the enum name `ESP_NETIF_ROUTER_SOLICITATION_ADDRESS` to control DHCP Option 3 (router/gateway):
+```cpp
+#include <WiFi.h>
+#include <esp_netif.h>
+#include <esp_wifi.h>
+
+const char* AP_SSID = "TOK-DISPLAY-01";
+const char* AP_PASS = "ReplaceWith16PlusCharRandomKey!";
+const uint8_t ALLOWED_MAC[6] = { 0xAA, 0xBB, 0xCC, 0xDD, 0xEE, 0xFF }; // From Phase 1
+
+void onStationConnected(WiFiEvent_t event, WiFiEventInfo_t info) {
+  if (memcmp(info.wifi_ap_staconnected.mac, ALLOWED_MAC, 6) != 0) {
+    esp_wifi_deauth_sta(info.wifi_ap_staconnected.aid);
+  }
+}
+
+void startIsolatedAP() {
+  IPAddress apIP(192, 168, 147, 1);
+  IPAddress subnet(255, 255, 255, 0);
+
+  WiFi.onEvent(onStationConnected, ARDUINO_EVENT_WIFI_AP_STACONNECTED);
+  WiFi.mode(WIFI_AP);
+  WiFi.softAPConfig(apIP, apIP, subnet);
+  WiFi.softAP(AP_SSID, AP_PASS, 11, false, 1); // Ch 11, visible, max 1 client
+  WiFi.setSleep(false);
+
+  esp_netif_t* ap_netif = esp_netif_get_handle_from_ifkey("WIFI_AP_DEF");
+  if (ap_netif) {
+    uint8_t offer_router = 0; // Suppress DHCP Option 3 (default gateway)
+    esp_netif_dhcps_stop(ap_netif);
+    esp_netif_dhcps_option(
+      ap_netif,
+      ESP_NETIF_OP_SET,
+      ESP_NETIF_ROUTER_SOLICITATION_ADDRESS,
+      &offer_router,
+      sizeof(offer_router)
+    );
+    esp_netif_dhcps_start(ap_netif);
+  }
+}
+
+```
+
+
+*Verify:* Connect an unauthorized phone with the right Wi-Fi password; confirm the ESP immediately kicks it off. Connect the PC's `ESP-LINK` adapter; confirm it stays connected and receives no router option even if briefly tested on DHCP.
+3. **Build the core firmware modules:**
+* **Auth:** Generate/provision `salt` and `secret = SHA256(pin + salt)` once into NVS. Implement `/api/challenge` (16-byte CSPRNG nonce via `esp_fill_random`), `/api/auth` (HMAC-SHA256 via `mbedtls/md.h` + constant-time compare + 5-fail lockout), and a single RAM-only 32-byte `X-Session-Token`.
+* **Audio task (pinned to Core 1, higher priority):** Configure I2S at 16 kHz, 16-bit mono with `tx_desc_auto_clear = true` and `dma_buf_count = 8`, `dma_buf_len = 256`. Read from a 32 KB FreeRTOS `RingbufHandle_t` (`RINGBUF_TYPE_BYTEBUF`). Wait until 5,120 bytes (160 ms) accumulate before starting playback to absorb Wi-Fi jitter.
+* **Display task (pinned to Core 1):** Abstract behind `display_set_token(const char* text)`. Show `---` on boot. Track the last `request_id` in RAM to discard duplicate retries cleanly.
+* **Watchdog:** Enable `esp_task_wdt_init` with a 5-second timeout and feed it only when both the main loop and display/audio tasks are healthy.
+* **Verify:** Call `POST /api/token` without a token header and confirm HTTP `401`. Authenticate via challenge-response, send `{"token":"343","request_id":"1"}`, and confirm the display immediately updates to `343`.
+
+
+
+---
+
+### Phase 3: PC Local Bridge, Watchdog & Voice Engine
+
+1. **Build the local HTTP/WebSocket bridge (Go or Node.js).**
+* Listen strictly on `127.0.0.1:8787`.
+* Reject requests unless `Host` is `displaysystem.localhost:8787` (and matching `Origin` on POST/WS).
+* Store the ESP PIN/secret encrypted with Windows DPAPI (or an Admin-only file) so restarts require zero manual entry.
+* Manage an automatic session with `192.168.147.1`: on any `401` (such as after an ESP power cut wipes its RAM session token), transparently re-run `/api/challenge` â†’ `/api/auth` and retry once with the **same `request_id**`.
+* *Verify:* From a second PC on the office Wi-Fi, try opening `http://<counter-pc-ip>:8787`; confirm the connection is refused. From the counter PC, open `[http://displaysystem.localhost:8787](http://displaysystem.localhost:8787)` and confirm it loads.
+
+
+2. **Add the Wi-Fi reconnect watchdog.**
+* Every **3 seconds**, send `GET [http://192.168.147.1/api/health](http://192.168.147.1/api/health)` with a 1.5-second timeout.
+* After **2 consecutive failures**, execute `netsh wlan connect name="TOK-DISPLAY-01" ssid="TOK-DISPLAY-01" interface="ESP-LINK"`.
+* Ignore `netsh`'s stdout text; wait 3 seconds, then confirm via `GET /api/health`. If still offline, back off to every 8 seconds and push a `"disconnected"` event to the browser UI.
+* *Verify:* Manually disconnect `ESP-LINK` in Quick Settings; confirm the bridge reconnects it automatically within ~10 seconds without user intervention.
+
+
+3. **Implement the offline voice engine (selectable voices).**
+* Create a `voices/` folder with subdirectories (e.g., `en-female/`, `en-male/`, `np-female/`).
+* For maximum naturalness and zero latency, record or pre-generate short PCM clips once (`chime.pcm`, `token.pcm`, `0.pcm`â€“`9.pcm`, `10.pcm`â€“`19.pcm`, `20.pcm`â€“`90.pcm`, `100.pcm`, `1000.pcm`) at 16 kHz 16-bit mono. For arbitrary phrasing, bundle **Piper TTS** binaries + `.onnx` voice models locally (100% offline).
+* When `POST /api/token` arrives with `announce: true`, concatenate the needed PCM slices and stream to `POST [http://192.168.147.1/api/audio/clip](http://192.168.147.1/api/audio/clip)`.
+* *Verify:* Unplug the office router's internet cable, trigger token `343`, and switch voices in the dropdown; confirm both voices announce cleanly while completely offline.
+
+
+4. **Install the bridge as an auto-starting Windows Service.**
+* Download **NSSM** (Non-Sucking Service Manager), install the service (`nssm install TokenDisplayBridge`), set **Startup type** to `Automatic (Delayed Start)` (so network drivers settle first), and configure the **Exit actions** tab to restart the app after 3,000 ms on any failure.
+* *Verify:* Reboot the PC, do not run any manual command, open `[http://displaysystem.localhost:8787](http://displaysystem.localhost:8787)`, and confirm the status badge turns green automatically.
+
+
+
+---
+
+### Phase 4: Browser UI ("Shell" Overlay)
+
+1. **Build a compact single-screen interface** designed to sit cleanly beside or pinned above the existing ticketing app:
+* **Top bar:** Connection badge (`Online` / `Reconnecting...`), current displayed token, voice selector dropdown, and optional PIN lock button.
+* **Token controls:** Exact token input field (pre-filled from the ticketing hook or manual entry), **Send / Next** button, **Recall (Re-announce)** button (re-sends same token with a fresh `request_id`).
+* **Record-and-verify panel:** **Record** button â†’ **Preview** button (plays locally in browser) â†’ **Send Announcement** button + **Discard**.
+* **Live mic button:** Push-to-talk (hold spacebar/button) or toggle switch using `AudioWorkletNode` to resample browser audio (usually 48 kHz) down to 16 kHz `Int16Array` and push 1,280-byte binary frames over WebSocket.
+* *Verify:* Open DevTools Console on `[http://displaysystem.localhost:8787](http://displaysystem.localhost:8787)` and run `window.isSecureContext`; confirm it returns `true` and the browser grants microphone permission on first click.
+
+
+
+---
+
+### Phase 5: Chaos Testing (Before Client Handover)
+
+Do not hand the system to the client until every test passes cleanly:
+
+1. **Pull the ESP32 power plug mid-announcement.** Replug it. *Pass:* Display shows `---` within 2.5 s; bridge reconnects and re-authenticates within 10 s; no buzzing speaker; next token works.
+2. **Pull the PC power plug (hard shutdown).** Boot PC back up. *Pass:* Both Wi-Fi adapters reconnect, NSSM starts the bridge, browser shows `Online`, office internet still works.
+3. **Reboot the office router.** *Pass:* Token display and live announcements continue uninterrupted while the office router is offline.
+4. **Unplug and replug the USB Wi-Fi dongle.** *Pass:* Adapter keeps its name `ESP-LINK` and static IP `192.168.147.2`; watchdog reconnects automatically.
+5. **Rapid-click 20 token updates in 3 seconds.** *Pass:* Display settles on the exact final number with no drift, no crash, and no watchdog reset.
+6. **Attempt 6 wrong PIN logins against `192.168.147.1/api/auth`.** *Pass:* 6th attempt returns HTTP `429` (Locked) for 60 seconds.
+7. **Connect an unauthorized device to `TOK-DISPLAY-01`.** *Pass:* Deauthenticated immediately by the MAC allowlist (and if the PC's MAC is ever spoofed, the API still blocks without the PIN secret).

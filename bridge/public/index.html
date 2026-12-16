@@ -1,0 +1,138 @@
+<!DOCTYPE html>
+<html lang="en">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>QMS Display Shell</title>
+    <link rel="stylesheet" href="/styles.css">
+</head>
+<body>
+    <main class="shell">
+        <!-- Top Bar -->
+        <section class="card topbar">
+            <div class="brand-group">
+                <span id="connBadge" class="status-pill status-disconnected">
+                    <span class="dot"></span>
+                    <span id="connText">Connecting</span>
+                </span>
+                <span id="displayedToken" class="token-badge" title="Current token on CYD">---</span>
+            </div>
+            <div class="topbar-controls">
+                <select id="voiceSelect" title="Announcement Voice"></select>
+                <button id="lockBtn" class="btn-ghost" title="Lock Desk UI">Lock</button>
+            </div>
+        </section>
+
+        <!-- Token Controls -->
+        <section class="card">
+            <div class="section-title">
+                <span>Token Dispatch</span>
+                <label class="checkbox-inline">
+                    <input type="checkbox" id="announceToggle" checked>
+                    Voice Announce
+                </label>
+            </div>
+            <div class="token-row">
+                <input id="tokenInput" class="token-input" type="text" maxlength="6" placeholder="343 / A12" value="001">
+                <input id="counterInput" type="text" maxlength="4" value="01" title="Counter #">
+                <button id="sendBtn" class="btn-primary">Send</button>
+            </div>
+            <div class="btn-grid">
+                <button id="nextBtn" class="btn-cyan">Next (+1)</button>
+                <button id="recallBtn" class="btn-amber">Recall</button>
+                <button id="chimeBtn">Chime</button>
+                <button id="clearBtn" class="btn-ghost">Clear ---</button>
+            </div>
+        </section>
+
+        <!-- Record-and-Verify Panel -->
+        <section class="card">
+            <div class="section-title">
+                <span>Record &amp; Verify Announcement</span>
+                <span id="recTimer">0.0s</span>
+            </div>
+            <div class="record-controls">
+                <button id="recBtn" class="btn-danger">Record</button>
+                <button id="recStopBtn" disabled>Stop</button>
+                <button id="recPreviewBtn" disabled>Preview</button>
+                <button id="recSendBtn" class="btn-primary" disabled>Send Announcement</button>
+                <button id="recDiscardBtn" class="btn-ghost" disabled>Discard</button>
+            </div>
+            <audio id="recPlayer" class="hidden" controls></audio>
+        </section>
+
+        <!-- Live Mic Streaming Panel (AudioWorklet 40 ms / 1280 B frames) -->
+        <section class="card">
+            <div class="section-title">
+                <span>Live Microphone (16 kHz Stream)</span>
+                <span id="liveStats">Hold Spacebar or PTT</span>
+            </div>
+            <div class="live-controls">
+                <button id="pttBtn" class="btn-cyan">Push-to-Talk (Hold)</button>
+                <button id="liveToggleBtn" class="btn-ghost">Live Toggle: OFF</button>
+                <div class="vu-track" title="Mic Level">
+                    <div id="vuFill" class="vu-fill"></div>
+                </div>
+            </div>
+        </section>
+
+        <!-- Hardware, Audio & Security Diagnostics -->
+        <section class="card">
+            <details>
+                <summary>CYD Hardware, Security &amp; Diagnostics</summary>
+                <div class="diag-grid">
+                    <div class="diag-box">
+                        <span>Secure Context / Mic</span>
+                        <strong id="diagSecure">-</strong>
+                    </div>
+                    <div class="diag-box">
+                        <span>ESP Uptime / Free Heap</span>
+                        <strong id="diagHeap">-</strong>
+                    </div>
+                    <div class="diag-box">
+                        <span>MAC Lock / Client</span>
+                        <strong id="diagMac">-</strong>
+                    </div>
+                    <div class="diag-box">
+                        <span>Live Dropped Frames</span>
+                        <strong id="diagDrops">0</strong>
+                    </div>
+                </div>
+
+                <div style="margin-top:10px;display:flex;gap:8px;align-items:center;flex-wrap:wrap">
+                    <label style="font-size:12px;color:var(--muted)">Vol:
+                        <input id="volInput" type="number" min="0" max="100" value="40" style="width:68px">
+                    </label>
+                    <label style="font-size:12px;color:var(--muted)">Bri:
+                        <input id="briInput" type="number" min="10" max="100" value="100" style="width:68px">
+                    </label>
+                    <button id="applyCfgBtn" class="btn-cyan">Apply</button>
+                    <button id="lockMacBtn" class="btn-amber">Lock Client MAC</button>
+                </div>
+
+                <div style="margin-top:10px;display:flex;gap:8px;align-items:center">
+                    <input id="newPinInput" type="password" placeholder="Bridge ESP PIN (DPAPI)" style="flex:1">
+                    <button id="savePinBtn">Update PIN</button>
+                </div>
+            </details>
+            <div class="log-line" style="margin-top:8px">
+                <span id="statusLog">Ready</span>
+                <span>http://displaysystem.localhost:8787</span>
+            </div>
+        </section>
+    </main>
+
+    <!-- Optional Shift-Start PIN Lock Modal -->
+    <div id="lockOverlay" class="lock-overlay hidden">
+        <div class="lock-card">
+            <h3 style="margin:0">Counter Locked</h3>
+            <p style="margin:0;color:var(--muted);font-size:12px">Enter staff PIN to unlock QMS controls</p>
+            <input id="unlockPinInput" type="password" placeholder="Enter PIN" autocomplete="off">
+            <button id="unlockBtn" class="btn-primary">Unlock Desk</button>
+            <span id="unlockErr" style="color:var(--red);font-size:12px"></span>
+        </div>
+    </div>
+
+    <script src="/app.js"></script>
+</body>
+</html>

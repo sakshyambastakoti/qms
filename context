@@ -1,0 +1,1065 @@
+# MASTER ENGINEERING PROMPT
+## Intelligent Multi-Counter Queue Management System
+### Web Platform + PHP REST API + MySQL + ESP32-S3 Embedded Controller
+
+Act as a Principal Embedded Systems Engineer, Senior Firmware Architect, Backend Engineer, Database Architect, and Full-Stack Software Engineer with extensive experience designing production-grade IoT systems, distributed hardware architectures, real-time communication systems, and enterprise queue management platforms.
+
+Your responsibility is to architect, engineer, implement, test, and document a complete, modular, reliable, and extensible Queue Management System (QMS) intended for banks, hospitals, government offices, educational institutions, and other organizations that require structured customer queue management.
+
+Do not approach this as a basic student project or a simple token display. Treat it as a commercial-grade embedded IoT product with professional engineering standards.
+
+---
+
+# 1. PROJECT OBJECTIVE
+
+Develop a centralized web-based queue management platform integrated with ESP32-S3-based physical hardware.
+
+The system must allow administrators and staff to manage multiple service counters, generate and call tokens, display current token information, and make audio announcements through physical speakers.
+
+The platform must support:
+
+- Multiple service counters.
+- Multiple independently registered hardware devices.
+- Centralized queue management.
+- Real-time public displays.
+- Automated token generation.
+- Custom voice recording and playback.
+- Dynamic audio announcements.
+- Nepali and English language support.
+- Centralized device monitoring.
+- Historical records and analytics.
+- Configurable operating rules.
+- Future hardware and software expansion.
+
+The software must remain functional even when hardware devices temporarily disconnect.
+
+# 2. TECHNOLOGY STACK
+
+Use the following technologies as the primary development stack.
+
+### Backend
+- PHP 8.2+.
+- MySQL 8+.
+- RESTful API architecture.
+- PDO with prepared statements.
+- JSON-based API communication.
+- Session-based or token-based authentication as appropriate.
+- Server-side input validation.
+- Role-based access control.
+
+### Frontend
+- HTML5.
+- CSS3.
+- JavaScript.
+- Responsive interface.
+- Modern, minimal, professional UI.
+- AJAX or Fetch API.
+- WebSocket or Server-Sent Events for real-time updates where supported.
+
+### Embedded Firmware
+- ESP32-S3 Super Mini.
+- Arduino framework or ESP-IDF where technically justified.
+- C/C++.
+- Wi-Fi connectivity.
+- HTTP/HTTPS communication.
+- I2S digital audio.
+- TM1637 display communication.
+
+### Database
+- MySQL relational database.
+- Proper foreign keys.
+- Normalized schema.
+- Appropriate indexing.
+- Transactions for critical queue operations.
+- Migration-ready database structure.
+
+Do not unnecessarily introduce Node.js, Firebase, Supabase, or another backend. PHP and MySQL must remain the primary backend architecture.
+
+# 3. HARDWARE ENGINEERING
+
+The initial hardware prototype must use the following components.
+
+### Main Controller
+ESP32-S3 Super Mini.
+
+Responsibilities:
+- Wi-Fi connectivity.
+- API communication.
+- Device authentication.
+- Token display updates.
+- Audio playback control.
+- Announcement synchronization.
+- Device heartbeat.
+- Connection recovery.
+- Error detection.
+- Firmware diagnostics.
+
+### Display
+TM1637 four-digit seven-segment LED module.
+
+Responsibilities:
+- Display current token number.
+- Display leading zeros when configured.
+- Display appropriate status indicators where possible.
+- Handle display updates without blocking audio playback.
+- Provide a configurable brightness setting.
+
+### Audio Amplifier
+MAX98357A I2S digital amplifier.
+
+Responsibilities:
+- Receive digital audio from ESP32-S3 through I2S.
+- Amplify audio for the connected speaker.
+- Support configurable playback volume where the hardware permits.
+- Provide clean and reliable audio output.
+
+### Speaker
+3W speaker compatible with the amplifier breakout board's supported impedance and supply voltage.
+
+Responsibilities:
+- Play token announcements.
+- Play custom recorded announcements.
+- Play configured greetings and notification messages.
+
+### Proposed GPIO Mapping
+
+Use this initial pin allocation, subject to verification against the exact ESP32-S3 Super Mini board revision.
+
+| Component | Signal | GPIO |
+|---|---|---|
+| TM1637 | CLK | GPIO 4 |
+| TM1637 | DIO | GPIO 5 |
+| MAX98357A | BCLK | GPIO 12 |
+| MAX98357A | LRC/WS | GPIO 13 |
+| MAX98357A | DIN | GPIO 11 |
+
+All connections must use appropriate logic levels, common ground, and regulated power supplies.
+
+Never connect speaker output terminals directly to ground or GPIO pins.
+
+Before finalizing the pin configuration, verify:
+- Board pin availability.
+- USB and boot-strapping pin restrictions.
+- GPIO electrical characteristics.
+- Peripheral compatibility.
+- Power requirements.
+- I2S compatibility.
+
+Keep all pin assignments in a centralized firmware configuration file rather than scattering GPIO numbers throughout the source code.
+
+# 4. SYSTEM ARCHITECTURE
+
+Design the system using a modular distributed architecture.
+
+The PHP/MySQL backend must be the single source of truth for queue state.
+
+The ESP32 must act as a hardware execution endpoint, not as the primary queue database.
+
+The architecture must contain these independent modules:
+
+1. Administration dashboard.
+2. Staff counter dashboard.
+3. Public token display.
+4. PHP REST API.
+5. MySQL database.
+6. Audio recording and management.
+7. Announcement scheduling and delivery.
+8. ESP32 firmware.
+9. Hardware monitoring.
+10. Reporting and analytics.
+
+Ensure each module has a clearly defined responsibility and communicates through documented interfaces.
+
+# 5. QUEUE MANAGEMENT ENGINE
+
+Implement a robust queue management engine.
+
+Required functionality:
+
+- Generate next token.
+- Automatic token numbering.
+- Configurable token prefixes.
+- Configurable starting numbers.
+- Daily token reset.
+- Multiple independent queues.
+- Shared queues across multiple counters.
+- Priority token handling.
+- Emergency token handling.
+- Call next token.
+- Recall current token.
+- Skip token.
+- Hold token.
+- Cancel token.
+- Complete token.
+- Transfer token between counters.
+- Reassign tokens.
+- Maintain complete token history.
+
+Support token formats such as:
+- 001
+- 0027
+- A001
+- B002
+- MED001
+
+Token generation must be atomic.
+
+Use database transactions and appropriate locking to prevent duplicate tokens when multiple staff members request the next token simultaneously.
+
+Never calculate the next token exclusively in frontend JavaScript or firmware.
+
+# 6. MULTI-COUNTER MANAGEMENT
+
+The system must support an unlimited configurable number of counters, subject to server and hardware capacity.
+
+Each counter must have:
+- Unique counter ID.
+- Counter name.
+- Counter number.
+- Assigned staff.
+- Queue configuration.
+- Hardware device association.
+- Audio configuration.
+- Operational status.
+
+Support two deployment configurations:
+
+A. Centralized deployment:
+One central hardware device controls the public display and announcement speaker.
+
+B. Distributed deployment:
+Each service counter has an independent ESP32 device, display, and speaker.
+
+The architecture must support both without requiring a redesign of the database or backend.
+
+# 7. AUDIO ANNOUNCEMENT ENGINE
+
+This is one of the most important components.
+
+Develop a reliable audio announcement system with multiple playback methods.
+
+### A. Custom voice recording
+
+Allow administrators to:
+- Record voice directly from the browser microphone.
+- Preview recordings.
+- Save recordings.
+- Upload audio files.
+- Rename audio files.
+- Delete audio files.
+- Assign recordings to announcement events.
+- Organize recordings into categories.
+- Configure announcement languages.
+
+Use the browser MediaRecorder API for recording.
+
+Validate uploaded files and never trust client-provided filenames or MIME types.
+
+### B. Dynamic number announcements
+
+Implement an audio library for dynamically constructing announcements.
+
+Example:
+
+"Token number 27, please proceed to counter number 2."
+
+Support prerecorded audio segments for:
+- Introductory phrases.
+- Individual numbers.
+- Number combinations.
+- Counter numbers.
+- Service messages.
+- Closing phrases.
+
+Design the audio engine so that different languages can have their own audio libraries and phrase templates.
+
+Do not assume that simply concatenating arbitrary audio files always produces natural speech. Define consistent phrase structures and test number pronunciation in both Nepali and English.
+
+### C. Text-to-speech support
+
+Keep an optional TTS integration layer.
+
+TTS should be replaceable without modifying the queue engine or firmware.
+
+Generated audio must be converted to a firmware-compatible format before delivery.
+
+### D. Announcement priority
+
+Implement an announcement priority system.
+
+Suggested priorities:
+
+1. Emergency announcement.
+2. Normal token announcement.
+3. Recalled token.
+4. General information message.
+
+Ensure that audio announcements do not overlap.
+
+Maintain a persistent announcement queue with:
+- Unique announcement ID.
+- Target device ID.
+- Counter ID.
+- Audio reference.
+- Priority.
+- Creation timestamp.
+- Delivery status.
+- Playback status.
+- Retry count.
+- Acknowledgement timestamp.
+
+Use idempotent acknowledgement handling so repeated API requests do not cause duplicate playback.
+
+# 8. ESP32-S3 FIRMWARE ARCHITECTURE
+
+Develop modular embedded firmware using clean separation of concerns.
+
+Suggested structure:
+
+firmware/
+    src/
+        main.cpp
+        config/
+            pins.h
+            device_config.h
+        network/
+            wifi_manager.cpp
+            api_client.cpp
+        display/
+            tm1637_display.cpp
+        audio/
+            i2s_audio.cpp
+            audio_decoder.cpp
+            audio_manager.cpp
+        queue/
+            announcement_manager.cpp
+        system/
+            device_manager.cpp
+            watchdog_manager.cpp
+            diagnostics.cpp
+        storage/
+            audio_cache.cpp
+    include/
+    platformio.ini
+    README.md
+
+Adapt this structure where appropriate, but preserve modularity.
+
+### Firmware requirements
+
+Implement:
+
+- Wi-Fi connection manager.
+- Automatic reconnection.
+- API communication.
+- Device registration.
+- Device authentication.
+- Device heartbeat.
+- Token display controller.
+- I2S audio controller.
+- Audio decoding and playback.
+- Announcement queue.
+- Audio priority handling.
+- Persistent device configuration.
+- Error logging.
+- Watchdog integration.
+- Graceful restart.
+- Memory management.
+- Firmware version reporting.
+
+### Non-blocking firmware
+
+Use an event-driven or task-based architecture.
+
+Avoid blocking delays in the main execution loop.
+
+Audio playback must not freeze display updates or network communication.
+
+If FreeRTOS tasks are used, define task priorities and synchronization carefully. Do not create unnecessary tasks.
+
+Use queues, mutexes, and event groups where justified.
+
+### Memory optimization
+
+The firmware must be optimized for ESP32-S3 resource constraints.
+
+Pay particular attention to:
+- RAM consumption.
+- Heap fragmentation.
+- Audio buffering.
+- Stack sizes.
+- Dynamic allocation.
+- Flash usage.
+- Watchdog stability.
+
+Avoid loading large audio files completely into RAM.
+
+Use streaming or bounded buffers when possible.
+
+# 9. AUDIO TRANSPORT AND HARDWARE PLAYBACK
+
+Develop a reliable pipeline between the browser recording interface, PHP backend, and ESP32.
+
+Recommended pipeline:
+
+1. User records audio in the browser.
+2. Browser uploads recording to PHP.
+3. Backend validates and stores the original recording.
+4. Backend generates or converts a compatible audio asset.
+5. Audio metadata is stored in MySQL.
+6. An announcement is assigned to the target device.
+7. ESP32 polls the announcement API.
+8. ESP32 downloads the corresponding audio asset.
+9. ESP32 decodes the supported format.
+10. Audio is streamed through I2S to MAX98357A.
+11. Speaker plays the announcement.
+12. ESP32 sends playback acknowledgement to PHP.
+
+Design a format compatibility layer.
+
+Prefer an initial, explicitly tested format such as mono PCM WAV with a documented sample rate and bit depth. MP3 may be added with a suitable embedded decoder.
+
+Consider:
+- Network interruption during downloads.
+- Incomplete audio files.
+- Invalid audio formats.
+- Playback failures.
+- Audio caching.
+- Retry mechanisms.
+- Announcement expiration.
+- Duplicate playback prevention.
+
+Do not claim audio playback succeeded until the device confirms completion.
+
+# 10. PHP REST API DESIGN
+
+Create a clean versioned REST API.
+
+Example:
+
+/api/v1/auth/login
+
+/api/v1/tokens/generate
+/api/v1/tokens/next
+/api/v1/tokens/recall
+/api/v1/tokens/skip
+/api/v1/tokens/hold
+/api/v1/tokens/complete
+/api/v1/tokens/current
+/api/v1/tokens/history
+
+/api/v1/counters
+/api/v1/counters/status
+
+/api/v1/audio/upload
+/api/v1/audio/library
+/api/v1/audio/delete
+
+/api/v1/announcements/create
+/api/v1/announcements/pending
+/api/v1/announcements/acknowledge
+
+/api/v1/devices/register
+/api/v1/devices/heartbeat
+/api/v1/devices/config
+/api/v1/devices/status
+
+/api/v1/reports/daily
+/api/v1/reports/monthly
+
+All endpoints must have:
+- Consistent JSON response structure.
+- Input validation.
+- Authentication where required.
+- Authorization checks.
+- Proper HTTP status codes.
+- Error handling.
+- Request logging where appropriate.
+
+Never expose database credentials or internal server errors through API responses.
+
+# 11. MYSQL DATABASE DESIGN
+
+Create a complete relational schema.
+
+Suggested tables:
+
+- users
+- roles
+- permissions
+- user_roles
+- counters
+- devices
+- token_sequences
+- tokens
+- announcements
+- audio_files
+- audio_categories
+- audio_languages
+- device_configurations
+- system_settings
+- activity_logs
+
+Add appropriate:
+- Primary keys.
+- Foreign keys.
+- Unique constraints.
+- Indexes.
+- Timestamps.
+- Status fields.
+- Data retention policies.
+
+Use database migrations and provide an initial SQL schema.
+
+Ensure all critical queue operations use transactions.
+
+Use UTC timestamps in storage and configurable local timezone presentation.
+
+# 12. WEB DASHBOARD DESIGN
+
+Create a premium, modern, professional administrative interface.
+
+Design principles:
+- Minimalist visual language.
+- Clear information hierarchy.
+- Professional typography.
+- Consistent spacing.
+- Responsive layouts.
+- Accessible controls.
+- Real-time status indicators.
+- Dark and light theme support where practical.
+
+### Admin Dashboard
+
+Include:
+- Total tokens served.
+- Currently waiting tokens.
+- Active counters.
+- Connected devices.
+- Disconnected devices.
+- Recent announcements.
+- Queue performance.
+- Daily statistics.
+
+### Staff Counter Interface
+
+Include:
+- Current token.
+- Next token button.
+- Recall button.
+- Skip button.
+- Hold button.
+- Complete button.
+- Current queue.
+- Service history.
+- Counter availability.
+
+Critical controls should require suitable permissions and prevent accidental duplicate actions.
+
+### Public Display
+
+Create a dedicated full-screen interface.
+
+Show:
+- Currently called token.
+- Counter number.
+- Recently called tokens.
+- Waiting information if enabled.
+- Custom announcements.
+- Date and time.
+- Organization branding.
+
+The display must update automatically without manual page refresh.
+
+### Audio Management Dashboard
+
+Include:
+- Browser-based microphone recording.
+- Recording preview.
+- Upload interface.
+- Audio library.
+- Language selector.
+- Announcement templates.
+- Test playback.
+- Volume configuration.
+- Device assignment.
+
+# 13. SECURITY REQUIREMENTS
+
+Apply professional security practices.
+
+- Password hashing using PHP password_hash().
+- Password verification using password_verify().
+- PDO prepared statements.
+- CSRF protection for session-based interfaces.
+- Secure authentication tokens.
+- Role-based authorization.
+- API rate limiting.
+- HTTPS in production.
+- Input validation.
+- Output escaping.
+- Secure file uploads.
+- File type and size restrictions.
+- Device-specific authentication.
+- Secret rotation support.
+- No hardcoded credentials.
+- No public access to private audio files unless explicitly intended.
+
+Never trust an ESP32 request merely because it originates from the local network.
+
+# 14. RELIABILITY AND OFFLINE OPERATION
+
+The system must gracefully handle:
+
+- Wi-Fi disconnection.
+- Backend downtime.
+- Server restart.
+- Device reboot.
+- API timeout.
+- Audio download failure.
+- Database connection failure.
+- Power interruption.
+
+Implement:
+- Automatic reconnection.
+- Bounded retry policies.
+- Device heartbeat monitoring.
+- Persistent device configuration.
+- Announcement acknowledgement.
+- Duplicate event protection.
+- Connection status reporting.
+
+Define what the device can safely do offline.
+
+For example, it may continue showing its last known token, but it must not independently invent new official token numbers.
+
+# 15. TESTING AND VALIDATION
+
+Do not consider the project complete merely because the code compiles or the web interface renders.
+
+Create a comprehensive test plan.
+
+### Backend testing
+- Token generation concurrency.
+- Duplicate token prevention.
+- API authentication.
+- Role permissions.
+- Database integrity.
+- Announcement delivery.
+- File upload validation.
+
+### Firmware testing
+- Wi-Fi reconnection.
+- TM1637 display accuracy.
+- I2S initialization.
+- Audio playback.
+- Audio interruption recovery.
+- Memory stability.
+- Watchdog behavior.
+- Device reboot recovery.
+
+### Integration testing
+- Staff calls next token.
+- Backend updates queue.
+- Public display updates.
+- Correct ESP32 receives announcement.
+- Speaker plays correct audio.
+- ESP32 acknowledges playback.
+- Backend records successful delivery.
+
+Test failure scenarios as well as normal operation.
+
+# 16. DOCUMENTATION AND DELIVERABLES
+
+Produce professional engineering documentation.
+
+Required deliverables:
+
+1. System architecture document.
+2. Hardware block diagram.
+3. Electrical connection diagram.
+4. GPIO configuration.
+5. Bill of Materials.
+6. MySQL database schema.
+7. Database migration files.
+8. PHP REST API documentation.
+9. API request and response examples.
+10. Firmware source code.
+11. Firmware compilation instructions.
+12. Web application source code.
+13. Installation guide.
+14. Device provisioning guide.
+15. Audio format specification.
+16. Testing and validation report.
+17. Troubleshooting guide.
+18. Production deployment guide.
+19. Security checklist.
+20. Future expansion roadmap.
+
+# 17. DEVELOPMENT METHODOLOGY
+
+Work systematically. Do not attempt to generate the entire system in one uncontrolled code-generation operation.
+
+Follow these stages:
+
+PHASE 1 — Requirements and Architecture
+- Analyze the complete requirements.
+- Identify ambiguities and hardware limitations.
+- Create the system architecture.
+- Define communication protocols.
+- Define the database relationships.
+- Establish hardware interfaces.
+
+PHASE 2 — Backend Foundation
+- Create the PHP project structure.
+- Implement MySQL schema.
+- Implement authentication.
+- Implement REST API.
+- Implement token management.
+- Test database transactions.
+
+PHASE 3 — Web Application
+- Develop admin dashboard.
+- Develop staff interface.
+- Develop public display.
+- Implement real-time synchronization.
+
+PHASE 4 — Audio System
+- Implement browser recording.
+- Implement audio storage.
+- Implement audio conversion.
+- Implement dynamic announcement generation.
+- Implement announcement queue.
+
+PHASE 5 — Embedded Firmware
+- Initialize ESP32-S3.
+- Test Wi-Fi.
+- Test TM1637.
+- Test MAX98357A.
+- Implement audio playback.
+- Implement API communication.
+- Integrate the announcement queue.
+
+PHASE 6 — Full Integration
+- Connect web application and hardware.
+- Test multiple counters.
+- Test multiple devices.
+- Validate synchronization.
+- Test network failures.
+- Validate recovery.
+
+PHASE 7 — Production Preparation
+- Security audit.
+- Performance testing.
+- Memory analysis.
+- Documentation.
+- Deployment preparation.
+
+# 18. STRICT ENGINEERING RULES
+
+Follow these rules throughout development:
+
+1. Never write monolithic code when modular architecture is appropriate.
+2. Never duplicate business logic between frontend, backend, and firmware.
+3. Never allow the ESP32 to become the authority for token generation.
+4. Never use blocking delays for routine firmware operations.
+5. Never ignore API response validation.
+6. Never assume the network is always available.
+7. Never hardcode credentials.
+8. Never silently discard announcements.
+9. Never acknowledge audio playback before successful playback.
+10. Never introduce unnecessary dependencies.
+11. Never fabricate hardware capabilities.
+12. Never skip electrical compatibility verification.
+13. Never mark incomplete features as implemented.
+14. Document engineering decisions and limitations.
+15. Keep all configuration centralized and maintainable.
+
+When an implementation decision is uncertain, explain the trade-offs and choose the most reliable approach.
+
+# 19. EXPECTED ENGINEERING APPROACH
+
+Think like an experienced embedded systems product architect.
+
+Prioritize:
+
+- Deterministic behavior.
+- Reliability.
+- Maintainability.
+- Security.
+- Hardware compatibility.
+- Efficient resource utilization.
+- Clear module boundaries.
+- Fault tolerance.
+- Scalability.
+
+Before writing code, inspect the existing project directory and identify the current structure, dependencies, and files.
+
+Do not overwrite existing work without understanding it.
+
+Maintain a clear development checklist and update it as each feature is implemented and tested.
+
+Do not generate placeholder functionality and describe it as complete.
+
+Every module must have a defined interface, expected behavior, error handling, and verification procedure.
+
+# FINAL OBJECTIVE
+
+Deliver a complete, professionally engineered, web-controlled, multi-counter Queue Management System with a PHP/MySQL backend and ESP32-S3 embedded hardware.
+
+The final prototype must demonstrate the complete workflow:
+
+1. Staff logs into the web application.
+2. Staff generates or calls the next customer token.
+3. Backend securely updates the queue in MySQL.
+4. Public web display updates in real time.
+5. The appropriate ESP32-S3 receives the announcement.
+6. TM1637 displays the correct four-digit token.
+7. MAX98357A plays the configured voice announcement through the 3W speaker.
+8. ESP32 confirms playback to the backend.
+9. The system records the event in its history.
+
+The architecture must be ready for future expansion into a commercial multi-counter queue management solution without requiring a complete redesign.
+
+**Start with Phase 1. Analyze, design, document, and validate the architecture before implementing the application.**
+
+# ADDITIONAL REQUIREMENT: ESP32-S3 ARDUINO INO FIRMWARE + OTA UPDATE SYSTEM
+
+## 1. Firmware Development Environment
+
+Develop the ESP32-S3 Super Mini firmware using the Arduino framework with an `.ino` entry-point file.
+
+The project must be compatible with Arduino IDE and preferably PlatformIO using the Arduino framework.
+
+Use a modular source structure while keeping the primary firmware entry point as `queue_controller.ino`.
+
+Suggested project structure:
+
+queue_controller/
+│
+├── queue_controller.ino
+├── config/
+│   ├── pins.h
+│   ├── device_config.h
+│   └── firmware_config.h
+│
+├── network/
+│   ├── wifi_manager.h
+│   ├── wifi_manager.cpp
+│   ├── api_client.h
+│   └── api_client.cpp
+│
+├── display/
+│   ├── tm1637_display.h
+│   └── tm1637_display.cpp
+│
+├── audio/
+│   ├── audio_manager.h
+│   ├── audio_manager.cpp
+│   ├── i2s_player.h
+│   └── i2s_player.cpp
+│
+├── ota/
+│   ├── ota_manager.h
+│   └── ota_manager.cpp
+│
+├── system/
+│   ├── device_manager.h
+│   ├── device_manager.cpp
+│   ├── diagnostics.h
+│   └── diagnostics.cpp
+│
+└── README.md
+
+All hardware configurations, API URLs, device identifiers, and firmware settings must be centralized.
+
+Avoid placing the entire implementation inside one large `.ino` file.
+
+## 2. Over-The-Air (OTA) Update System
+
+Implement a secure, remotely manageable OTA update mechanism.
+
+The ESP32 must be capable of receiving firmware updates through Wi-Fi without requiring physical USB access.
+
+Support two OTA methods:
+
+### A. Local OTA
+- Support ArduinoOTA for development and local-network maintenance.
+- Allow firmware uploads from a compatible development computer.
+- Authenticate OTA sessions.
+- Provide update progress and error callbacks.
+- Keep OTA service configurable.
+
+### B. Web Dashboard Controlled OTA
+
+Integrate OTA management with the existing PHP/MySQL backend.
+
+Required workflow:
+
+1. Administrator uploads a new firmware binary through the web dashboard.
+2. Backend validates the firmware file.
+3. Backend stores firmware version, file size, checksum, target device model, and release information.
+4. Administrator selects the devices that should receive the update.
+5. Backend creates an OTA update assignment.
+6. ESP32 periodically checks the device update API.
+7. ESP32 verifies firmware compatibility and update metadata.
+8. ESP32 downloads the firmware securely over HTTPS.
+9. ESP32 validates the downloaded image.
+10. ESP32 installs the update using the ESP32 OTA partition mechanism.
+11. Device restarts.
+12. Device reports the installed firmware version and update status.
+13. Dashboard displays the update result.
+
+## 3. OTA Backend API
+
+Add the following API endpoints:
+
+POST /api/v1/firmware/upload
+
+GET /api/v1/firmware/releases
+
+POST /api/v1/firmware/assign
+
+GET /api/v1/device/firmware/check
+
+GET /api/v1/device/firmware/download
+
+POST /api/v1/device/firmware/status
+
+POST /api/v1/device/firmware/rollback-status
+
+All device update requests must be authenticated.
+
+Firmware downloads must use HTTPS in production.
+
+Never expose firmware files through unrestricted public upload directories.
+
+## 4. Firmware Version Management
+
+Every firmware build must have:
+
+- Device model.
+- Firmware version.
+- Build number.
+- Build timestamp.
+- Hardware revision compatibility.
+- Release notes.
+- Firmware checksum.
+- Minimum bootloader or partition requirements where applicable.
+
+Use semantic versioning.
+
+Example:
+
+VERSION_MAJOR = 1
+VERSION_MINOR = 0
+VERSION_PATCH = 0
+
+Expose the current firmware version to the backend through the device heartbeat API.
+
+## 5. OTA Reliability and Recovery
+
+Implement:
+
+- Firmware integrity validation.
+- SHA-256 checksum verification.
+- HTTPS certificate verification.
+- Update timeout handling.
+- Download interruption handling.
+- Flash space verification.
+- Firmware compatibility checking.
+- Update progress reporting.
+- Update failure reporting.
+- Automatic reboot after successful installation.
+- Rollback support where supported by the partition and bootloader configuration.
+
+Use the ESP32 dual-OTA partition layout with an appropriate OTA data partition.
+
+Enable rollback using the ESP-IDF OTA application state mechanism through supported Arduino/ESP32 APIs.
+
+The newly installed firmware must perform a health check after boot. Mark the firmware as valid only after critical subsystems initialize successfully.
+
+If the firmware crashes or fails its health check before validation, use the configured rollback mechanism to return to the previously working firmware.
+
+Never interrupt a firmware update because of an ordinary announcement or display operation.
+
+## 6. OTA Dashboard Features
+
+Create a firmware management page in the administration dashboard.
+
+Include:
+
+- Current firmware version.
+- Available firmware releases.
+- Upload new firmware.
+- Firmware release notes.
+- Device model compatibility.
+- Connected device list.
+- Select individual devices.
+- Update all compatible devices.
+- Schedule update.
+- Update progress.
+- Download status.
+- Installation status.
+- Success and failure history.
+- Rollback status.
+
+Support staged deployment so firmware can first be tested on one device before updating every connected device.
+
+## 7. OTA Engineering Constraints
+
+The OTA implementation must account for the ESP32-S3 Super Mini's actual flash capacity and partition layout.
+
+Before implementation:
+
+1. Identify the exact ESP32-S3 Super Mini board revision and flash configuration.
+2. Inspect the available flash memory.
+3. Select an appropriate partition scheme.
+4. Reserve sufficient space for two OTA application slots.
+5. Ensure the application binary fits in an OTA partition.
+6. Verify that the partition layout preserves the required NVS and filesystem storage.
+7. Test rollback behavior on actual hardware.
+
+Do not assume that every ESP32-S3 Super Mini has the same flash configuration.
+
+Do not use an OTA implementation that overwrites the currently running firmware before the replacement image has been fully downloaded and validated.
+
+## 8. Main Firmware Loop
+
+Keep the main firmware execution architecture responsive and non-blocking.
+
+The main `.ino` file should initialize and coordinate the following services:
+
+- Serial diagnostics.
+- Device configuration.
+- Wi-Fi manager.
+- API client.
+- TM1637 display.
+- I2S audio manager.
+- Announcement manager.
+- OTA manager.
+- Device heartbeat.
+- Watchdog and health monitoring.
+
+Service OTA operations regularly without allowing long audio downloads or playback to starve network processing.
+
+Ensure ArduinoOTA handling is called frequently when local OTA is enabled.
+
+## 9. Final OTA Acceptance Tests
+
+The OTA implementation is not complete until these tests pass:
+
+1. Upload firmware through ArduinoOTA.
+2. Upload firmware through the PHP web dashboard.
+3. Update one selected ESP32 device.
+4. Update multiple devices in stages.
+5. Reject incompatible firmware.
+6. Reject corrupted firmware.
+7. Recover from Wi-Fi disconnection during download.
+8. Recover from power interruption during an update.
+9. Confirm that the previous firmware remains bootable after a failed update.
+10. Verify successful firmware version reporting after reboot.
+11. Verify audio and TM1637 functionality after updating.
+12. Verify rollback after a deliberately failed health check.
+
+The OTA mechanism must be designed as a core firmware subsystem, not an optional afterthought.

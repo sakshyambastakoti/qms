@@ -1,0 +1,14 @@
+{
+  "name": "qms-cyd-local-bridge",
+  "version": "2.0.0",
+  "description": "Localhost HTTP/WebSocket bridge, DPAPI credential manager, ESP-LINK reconnect watchdog, and offline PCM voice engine for CYD QMS display",
+  "type": "module",
+  "main": "server.js",
+  "scripts": {
+    "start": "node server.js",
+    "test": "node --test test/run_tests.mjs"
+  },
+  "dependencies": {
+    "ws": "^8.18.0"
+  }
+}
