@@ -227,7 +227,8 @@ test('Bridge security boundaries, 401 retry, rapid burst, lockout, and live WS p
         espBaseUrl: espUrl,
         initialPin: '4321',
         enableNetsh: false,
-        startWatchdog: false
+        startWatchdog: false,
+        persistQms: false
     });
     const addr = await bridge.start();
     const baseUrl = `http://${addr.address}:${addr.port}`;
@@ -346,6 +347,115 @@ test('Bridge security boundaries, 401 retry, rapid burst, lockout, and live WS p
             body: JSON.stringify({ hmac: '0'.repeat(64) })
         });
         assert.equal(sixth.status, 429);
+    } finally {
+        await bridge.stop();
+        await mockEsp.stop();
+    }
+});
+
+test('QMS queue lifecycle, priority calling, admin config, and clean UI HTML', async () => {
+    const mockEsp = createMockEsp({ pin: '1234' });
+    const espUrl = await mockEsp.start();
+
+    const bridgePort = 18788;
+    const expectedHost = `displaysystem.localhost:${bridgePort}`;
+    const expectedOrigin = `http://${expectedHost}`;
+    const bridge = createBridgeServer({
+        port: bridgePort,
+        expectedHost,
+        expectedOrigin,
+        espBaseUrl: espUrl,
+        initialPin: '1234',
+        enableNetsh: false,
+        startWatchdog: false,
+        persistQms: false
+    });
+    const addr = await bridge.start();
+    const baseUrl = `http://${addr.address}:${addr.port}`;
+    const postHeaders = {
+        Host: expectedHost,
+        Origin: expectedOrigin,
+        'Content-Type': 'application/json'
+    };
+
+    try {
+        // 1. Verify UI HTML does not contain removed telemetry strings
+        const htmlRes = await rawHttpRequest(`${baseUrl}/`, { headers: { Host: expectedHost } });
+        assert.equal(htmlRes.status, 200);
+        for (const forbidden of [
+            'CYD Node & Security Telemetry',
+            'DPAPI PROTECTED',
+            'Secure Context / Mic',
+            'ESP Uptime / Heap',
+            'L2 MAC Allowlist',
+            'Live Dropped Frames',
+            'watchdog retrying',
+            'http://displaysystem.localhost:8787'
+        ]) {
+            assert.equal(htmlRes.text.includes(forbidden), false, `UI must not include "${forbidden}"`);
+        }
+
+        // 2. Issue standard ticket then priority ticket -> priority must be called first
+        const t1 = await rawHttpRequest(`${baseUrl}/api/qms/tickets`, {
+            method: 'POST',
+            headers: postHeaders,
+            body: JSON.stringify({ serviceId: 'general', note: 'Walk-in' })
+        });
+        assert.equal(t1.status, 200);
+        assert.equal(t1.json().ticket.token, 'A001');
+
+        const t2 = await rawHttpRequest(`${baseUrl}/api/qms/tickets`, {
+            method: 'POST',
+            headers: postHeaders,
+            body: JSON.stringify({ serviceId: 'priority' })
+        });
+        assert.equal(t2.status, 200);
+        assert.equal(t2.json().ticket.token, 'P001');
+
+        const next1 = await rawHttpRequest(`${baseUrl}/api/qms/tickets/call-next`, {
+            method: 'POST',
+            headers: postHeaders,
+            body: JSON.stringify({ counter: '02', announce: false })
+        });
+        assert.equal(next1.status, 200);
+        assert.equal(next1.json().ticket.token, 'P001');
+        assert.equal(mockEsp.getState().currentToken, 'P001');
+
+        // 3. Call next again completes P001 and serves A001
+        const next2 = await rawHttpRequest(`${baseUrl}/api/qms/tickets/call-next`, {
+            method: 'POST',
+            headers: postHeaders,
+            body: JSON.stringify({ counter: '02', announce: false })
+        });
+        assert.equal(next2.status, 200);
+        assert.equal(next2.json().ticket.token, 'A001');
+        assert.equal(next2.json().qms.stats.servedToday, 1);
+
+        // 4. Admin: add service, add counter, update settings
+        const addSvc = await rawHttpRequest(`${baseUrl}/api/qms/admin/services`, {
+            method: 'POST',
+            headers: postHeaders,
+            body: JSON.stringify({ name: 'Support', prefix: 'S', nextNumber: 10 })
+        });
+        assert.equal(addSvc.status, 200);
+        assert.equal(addSvc.json().service.prefix, 'S');
+
+        const addCtr = await rawHttpRequest(`${baseUrl}/api/qms/admin/counters`, {
+            method: 'POST',
+            headers: postHeaders,
+            body: JSON.stringify({ number: '04', name: 'Express Desk' })
+        });
+        assert.equal(addCtr.status, 200);
+        assert.equal(addCtr.json().counter.number, '04');
+
+        const updCfg = await rawHttpRequest(`${baseUrl}/api/qms/admin/settings`, {
+            method: 'POST',
+            headers: postHeaders,
+            body: JSON.stringify({ organizationName: 'City Clinic', volumePct: 65, brightnessPct: 80 })
+        });
+        assert.equal(updCfg.status, 200);
+        assert.equal(updCfg.json().qms.organizationName, 'City Clinic');
+        assert.equal(updCfg.json().displaySynced, true);
     } finally {
         await bridge.stop();
         await mockEsp.stop();

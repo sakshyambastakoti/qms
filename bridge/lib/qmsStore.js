@@ -6,7 +6,7 @@ const DEFAULT_DATA_PATH = path.resolve(import.meta.dirname, '..', 'data', 'qms_s
 
 function createDefaultState() {
     return {
-        organizationName: 'Queue Service Center',
+        organizationName: 'Himalix Labs',
         services: [
             {
                 id: 'general',
@@ -16,7 +16,7 @@ function createDefaultState() {
                 padding: 3,
                 priority: false,
                 active: true,
-                color: '#2563eb'
+                color: '#0D0D0D'
             },
             {
                 id: 'billing',
@@ -26,7 +26,7 @@ function createDefaultState() {
                 padding: 3,
                 priority: false,
                 active: true,
-                color: '#0d9488'
+                color: '#7F6652'
             },
             {
                 id: 'priority',
@@ -36,7 +36,7 @@ function createDefaultState() {
                 padding: 3,
                 priority: true,
                 active: true,
-                color: '#d97706'
+                color: '#1F6E43'
             }
         ],
         counters: [

@@ -1,0 +1,93 @@
+{
+  "organizationName": "Himalix Labs",
+  "services": [
+    {
+      "id": "general",
+      "name": "General Inquiry",
+      "prefix": "A",
+      "nextNumber": 1,
+      "padding": 3,
+      "priority": false,
+      "active": true,
+      "color": "#0D0D0D"
+    },
+    {
+      "id": "billing",
+      "name": "Billing & Cashier",
+      "prefix": "B",
+      "nextNumber": 3,
+      "padding": 3,
+      "priority": false,
+      "active": true,
+      "color": "#7F6652"
+    },
+    {
+      "id": "priority",
+      "name": "Priority / VIP",
+      "prefix": "P",
+      "nextNumber": 1,
+      "padding": 3,
+      "priority": true,
+      "active": true,
+      "color": "#1F6E43"
+    }
+  ],
+  "counters": [
+    {
+      "id": "c1",
+      "number": "01",
+      "name": "Counter 1",
+      "active": true
+    },
+    {
+      "id": "c2",
+      "number": "02",
+      "name": "Counter 2",
+      "active": true
+    },
+    {
+      "id": "c3",
+      "number": "03",
+      "name": "Counter 3",
+      "active": true
+    }
+  ],
+  "tickets": [],
+  "history": [
+    {
+      "id": "96fb0453b516",
+      "token": "B002",
+      "serviceId": "billing",
+      "serviceName": "Billing & Cashier",
+      "priority": false,
+      "status": "noshow",
+      "counter": "01",
+      "createdAt": 1797447497247,
+      "calledAt": 1797447604333,
+      "completedAt": 1797448035263,
+      "note": ""
+    },
+    {
+      "id": "c25e7bf2f134",
+      "token": "B001",
+      "serviceId": "billing",
+      "serviceName": "Billing & Cashier",
+      "priority": false,
+      "status": "noshow",
+      "counter": null,
+      "createdAt": 1797447269896,
+      "calledAt": null,
+      "completedAt": 1797447282926,
+      "note": ""
+    }
+  ],
+  "settings": {
+    "autoAnnounce": true,
+    "autoChime": true,
+    "defaultVoice": "en-female",
+    "volumePct": 40,
+    "brightnessPct": 100,
+    "counterLabel": "COUNTER",
+    "displayUrl": "http://qms-cyd.local"
+  }
+}

@@ -7,19 +7,22 @@ namespace {
 TFT_eSPI tft = TFT_eSPI();
 constexpr uint8_t BL_PWM_CH = 0;
 
-// Exact Pitch-Black + Glowing Red P10 Bank LED Matrix Palette
+// Pitch-Black + Minimal Slate Pill + Red 7-Segment LED Palette
 constexpr uint16_t COL_BLACK       = 0x0000; // Pure pitch black
-constexpr uint16_t COL_DIVIDER     = 0x18E3; // Subtle dark hairline
-constexpr uint16_t COL_COUNTER_HDR = 0xAD55; // Clean silver for COUNTER label
-constexpr uint16_t COL_SERVING_HDR = 0xCE79; // Crisp light silver for NOW SERVING
+constexpr uint16_t COL_PILL_BG     = 0x0842; // Subtle dark slate inside top pill
+constexpr uint16_t COL_PILL_BORDER = 0x7BCF; // Clean silver-gray pill border
+constexpr uint16_t COL_HDR_TEXT    = 0xEF7D; // Crisp off-white for Counter / Now Serving
+constexpr uint16_t COL_HDR_DIV     = 0x9CF3; // Vertical divider inside pill
+constexpr uint16_t COL_DIVIDER     = 0x18E3; // Subtle dark hairline for boot/OTA screens
+constexpr uint16_t COL_COUNTER_HDR = 0xAD55; // Boot screen muted silver
 constexpr uint16_t COL_BOOT_BG     = 0x0841; // Deep obsidian for boot diagnostics
 constexpr uint16_t COL_BOOT_CARD   = 0x10A3;
 
-// Glowing Red LED Dot Colors (outer halo + hot LED die core)
-constexpr uint16_t COL_LED_OUTER   = 0xE800; // Deep glowing red
-constexpr uint16_t COL_LED_CORE    = 0xFC8C; // Bright glowing red-white LED center
-constexpr uint16_t COL_FLASH_OUTER = 0xFA00; // Bright coral-amber flash on call
-constexpr uint16_t COL_FLASH_CORE  = 0xFFE8; // Hot yellow-white core on call
+// Red 7-Segment LED Colors (saturated LED red outer + bright glowing center)
+constexpr uint16_t COL_SEG_OUTER   = 0xE800; // Deep saturated LED red
+constexpr uint16_t COL_SEG_CORE    = 0xF862; // Bright glowing red core
+constexpr uint16_t COL_FLASH_OUTER = 0xFA40; // Brief call-flash coral-red
+constexpr uint16_t COL_FLASH_CORE  = 0xFDE6; // Brief call-flash highlight
 
 constexpr uint16_t COL_DOT_ONLINE  = 0x07EC; // Emerald online indicator
 constexpr uint16_t COL_DOT_WAIT    = 0xFD20; // Amber waiting indicator
@@ -27,98 +30,191 @@ constexpr uint16_t COL_DOT_AUDIO   = 0x3E7F; // Cyan audio active indicator
 constexpr uint16_t COL_DOT_ERR     = 0xF800; // Red lockout indicator
 
 String   lastMainDrawn;
-String   lastCtrHdrDrawn;
-bool     lastFlashDrawn = false;
-uint16_t lastDotCol     = 0;
+bool     lastHeaderDrawn = false;
+bool     lastFlashDrawn  = false;
+uint16_t lastDotCol      = 0xFFFF;
 
-// Variable-width 11-row Double-Stroke Bank P10 LED Matrix Font
-struct GlyphDef {
-    char ch;
-    uint8_t cols;
-    uint16_t rows[11]; // MSB of `cols`-bit width
-};
-
-constexpr GlyphDef GLYPHS[] = {
-    {' ', 2, {0,0,0,0,0,0,0,0,0,0,0}},
-    {':', 2, {0x0,0x0,0x3,0x3,0x0,0x0,0x0,0x3,0x3,0x0,0x0}},
-    {'-', 8, {0x00,0x00,0x00,0x00,0xFF,0xFF,0x00,0x00,0x00,0x00,0x00}},
-    {'_', 8, {0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0x00,0xFF,0xFF}},
-    // 0: Double-stroke oval with 2x2 center pip
-    {'0', 10, {0x0FC,0x1FE,0x303,0x303,0x333,0x333,0x303,0x303,0x303,0x1FE,0x0FC}},
-    {'1', 8,  {0x18,0x38,0x78,0xD8,0x18,0x18,0x18,0x18,0x18,0xFF,0xFF}},
-    {'2', 10, {0x0FC,0x1FE,0x303,0x003,0x006,0x03C,0x0F0,0x1C0,0x300,0x3FF,0x3FF}},
-    {'3', 10, {0x1FC,0x3FE,0x003,0x003,0x07E,0x07E,0x003,0x003,0x303,0x3FE,0x1FC}},
-    {'4', 10, {0x01C,0x03C,0x06C,0x0CC,0x18C,0x30C,0x3FF,0x3FF,0x00C,0x00C,0x00C}},
-    {'5', 10, {0x3FF,0x3FF,0x300,0x300,0x3FC,0x3FE,0x003,0x003,0x303,0x3FE,0x1FC}},
-    {'6', 10, {0x0FC,0x1FE,0x300,0x300,0x3FC,0x3FE,0x303,0x303,0x303,0x1FE,0x0FC}},
-    {'7', 10, {0x3FF,0x3FF,0x003,0x006,0x00C,0x018,0x030,0x060,0x060,0x060,0x060}},
-    {'8', 10, {0x0FC,0x1FE,0x303,0x303,0x1FE,0x1FE,0x303,0x303,0x303,0x1FE,0x0FC}},
-    {'9', 10, {0x0FC,0x1FE,0x303,0x303,0x303,0x1FF,0x0FF,0x003,0x003,0x1FE,0x0FC}},
-    {'A', 10, {0x030,0x078,0x0CC,0x186,0x303,0x3FF,0x3FF,0x303,0x303,0x303,0x303}},
-    {'B', 10, {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FE,0x303,0x303,0x303,0x3FE,0x3FC}},
-    {'C', 9,  {0x07E,0x0FF,0x183,0x180,0x180,0x180,0x180,0x180,0x183,0x0FF,0x07E}},
-    {'D', 10, {0x3F8,0x3FC,0x306,0x303,0x303,0x303,0x303,0x303,0x306,0x3FC,0x3F8}},
-    {'E', 9,  {0x1FF,0x1FF,0x180,0x180,0x1FC,0x1FC,0x180,0x180,0x180,0x1FF,0x1FF}},
-    {'F', 9,  {0x1FF,0x1FF,0x180,0x180,0x1FC,0x1FC,0x180,0x180,0x180,0x180,0x180}},
-    {'G', 10, {0x0FC,0x1FE,0x303,0x300,0x300,0x33F,0x33F,0x303,0x303,0x1FE,0x0FC}},
-    {'H', 10, {0x303,0x303,0x303,0x303,0x3FF,0x3FF,0x303,0x303,0x303,0x303,0x303}},
-    {'I', 6,  {0x3F,0x3F,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C,0x0C,0x3F,0x3F}},
-    {'J', 9,  {0x07F,0x07F,0x006,0x006,0x006,0x006,0x006,0x186,0x186,0x0FC,0x078}},
-    {'K', 10, {0x303,0x306,0x30C,0x318,0x3F0,0x3E0,0x330,0x318,0x30C,0x306,0x303}},
-    {'L', 9,  {0x180,0x180,0x180,0x180,0x180,0x180,0x180,0x180,0x180,0x1FF,0x1FF}},
-    {'M', 10, {0x303,0x387,0x3CF,0x3FF,0x333,0x303,0x303,0x303,0x303,0x303,0x303}},
-    {'N', 10, {0x303,0x383,0x3C3,0x363,0x333,0x31B,0x30F,0x307,0x303,0x303,0x303}},
-    {'O', 10, {0x0FC,0x1FE,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x1FE,0x0FC}},
-    {'P', 10, {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FC,0x300,0x300,0x300,0x300,0x300}},
-    {'Q', 10, {0x0FC,0x1FE,0x303,0x303,0x303,0x303,0x303,0x333,0x31E,0x1FE,0x0FB}},
-    {'R', 10, {0x3FC,0x3FE,0x303,0x303,0x3FE,0x3FC,0x330,0x318,0x30C,0x306,0x303}},
-    {'S', 10, {0x0FC,0x1FE,0x303,0x300,0x1FC,0x0FE,0x003,0x003,0x303,0x1FE,0x0FC}},
-    {'T', 10, {0x3FF,0x3FF,0x030,0x030,0x030,0x030,0x030,0x030,0x030,0x030,0x030}},
-    {'U', 10, {0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x303,0x1FE,0x0FC}},
-    {'V', 10, {0x303,0x303,0x303,0x303,0x303,0x303,0x186,0x186,0x0CC,0x078,0x030}},
-    {'W', 10, {0x303,0x303,0x303,0x303,0x303,0x333,0x333,0x3FF,0x1FE,0x186,0x102}},
-    {'X', 10, {0x303,0x303,0x186,0x0CC,0x078,0x078,0x0CC,0x186,0x303,0x303,0x303}},
-    {'Y', 10, {0x303,0x303,0x186,0x0CC,0x078,0x030,0x030,0x030,0x030,0x030,0x030}},
-    {'Z', 10, {0x3FF,0x3FF,0x006,0x00C,0x018,0x030,0x060,0x0C0,0x180,0x3FF,0x3FF}}
-};
-
-const GlyphDef& findGlyph(char raw) {
+// Standard 7-segment bitmasks:
+// bit0=A(top), bit1=B(top-right), bit2=C(bot-right), bit3=D(bot),
+// bit4=E(bot-left), bit5=F(top-left), bit6=G(mid)
+uint8_t getSevenSegMask(char raw) {
     char c = static_cast<char>(toupper(static_cast<unsigned char>(raw)));
-    for (size_t i = 0; i < sizeof(GLYPHS) / sizeof(GLYPHS[0]); ++i) {
-        if (GLYPHS[i].ch == c) return GLYPHS[i];
+    switch (c) {
+        case '0': case 'O': return 0x3F;
+        case '1':           return 0x06;
+        case '2': case 'Z': return 0x5B;
+        case '3':           return 0x4F;
+        case '4':           return 0x66;
+        case '5': case 'S': return 0x6D;
+        case '6':           return 0x7D;
+        case '7':           return 0x07;
+        case '8':           return 0x7F;
+        case '9':           return 0x6F;
+        case 'A':           return 0x77;
+        case 'B':           return 0x7C; // b
+        case 'C':           return 0x39;
+        case 'D':           return 0x5E; // d
+        case 'E':           return 0x79;
+        case 'F':           return 0x71;
+        case 'G':           return 0x3D;
+        case 'H':           return 0x76;
+        case 'I':           return 0x30;
+        case 'J':           return 0x1E;
+        case 'L':           return 0x38;
+        case 'N':           return 0x54; // n
+        case 'P':           return 0x73;
+        case 'Q':           return 0x67;
+        case 'R':           return 0x50; // r
+        case 'T':           return 0x78; // t
+        case 'U':           return 0x3E;
+        case 'Y':           return 0x6E;
+        case '-':           return 0x40;
+        case '_':           return 0x08;
+        default:            return 0x00;
     }
-    return GLYPHS[0];
 }
 
-void drawLedPip(int16_t x, int16_t y, int16_t w, int16_t h, uint16_t outerCol, uint16_t coreCol) {
-    tft.fillRoundRect(x, y, w, h, 1, outerCol);
-    if (w >= 4 && h >= 5) {
-        tft.fillRect(x + 1, y + 1, w - 2, h - 2, coreCol);
+void drawHorizSeg(int16_t x, int16_t y, int16_t len, int16_t thick, uint16_t outerCol, uint16_t coreCol) {
+    if (len <= thick) return;
+    int16_t b = thick / 2;
+    int16_t midY = y + b;
+    int16_t rectW = len - 2 * b;
+
+    // Outer hexagonal beveled segment
+    tft.fillRect(x + b, y, rectW, thick, outerCol);
+    tft.fillTriangle(x, midY, x + b, y, x + b, y + thick - 1, outerCol);
+    tft.fillTriangle(x + len - 1, midY, x + len - b - 1, y, x + len - b - 1, y + thick - 1, outerCol);
+
+    // Inner bright LED die highlight
+    if (thick >= 6 && rectW > 2) {
+        tft.fillRect(x + b, y + 1, rectW, thick - 2, coreCol);
     }
 }
 
-void drawGlyph(
+void drawVertSeg(int16_t x, int16_t y, int16_t len, int16_t thick, uint16_t outerCol, uint16_t coreCol) {
+    if (len <= thick) return;
+    int16_t b = thick / 2;
+    int16_t midX = x + b;
+    int16_t rectH = len - 2 * b;
+
+    // Outer hexagonal beveled segment
+    tft.fillRect(x, y + b, thick, rectH, outerCol);
+    tft.fillTriangle(midX, y, x, y + b, x + thick - 1, y + b, outerCol);
+    tft.fillTriangle(midX, y + len - 1, x, y + len - b - 1, x + thick - 1, y + len - b - 1, outerCol);
+
+    // Inner bright LED die highlight
+    if (thick >= 6 && rectH > 2) {
+        tft.fillRect(x + 1, y + b, thick - 2, rectH, coreCol);
+    }
+}
+
+void drawSevenSegChar(
     int16_t x,
     int16_t y,
-    int16_t stepX,
-    int16_t stepY,
-    int16_t dotW,
-    int16_t dotH,
-    const GlyphDef& g,
+    int16_t w,
+    int16_t h,
+    int16_t t,
+    char ch,
     uint16_t outerCol,
     uint16_t coreCol
 ) {
-    uint16_t msb = 1U << (g.cols - 1);
-    for (uint8_t r = 0; r < 11; ++r) {
-        uint16_t bits = g.rows[r];
-        if (bits == 0) continue;
-        int16_t py = y + r * stepY;
-        for (uint8_t c = 0; c < g.cols; ++c) {
-            if (bits & (msb >> c)) {
-                drawLedPip(x + c * stepX, py, dotW, dotH, outerCol, coreCol);
+    const int16_t g = 2; // Clean gap between chamfered ends
+    const int16_t halfH = h / 2;
+    const int16_t hSegX = x + t / 2 + g;
+    const int16_t hSegLen = w - t - 2 * g;
+    const int16_t vTopY = y + t / 2 + g;
+    const int16_t vTopLen = halfH - t / 2 - g - 1;
+    const int16_t vBotY = y + halfH + 1;
+    const int16_t vBotLen = h - halfH - t / 2 - g - 1;
+
+    uint8_t mask = getSevenSegMask(ch);
+    if (mask == 0) {
+        char up = static_cast<char>(toupper(static_cast<unsigned char>(ch)));
+        if (up == 'K' || up == 'M' || up == 'V' || up == 'W' || up == 'X') {
+            // Draw crisp segmented fallback for rare non-7seg letters
+            if (up == 'V' || up == 'W') {
+                drawVertSeg(x, vTopY, vTopLen, t, outerCol, coreCol);
+                drawVertSeg(x + w - t, vTopY, vTopLen, t, outerCol, coreCol);
+                drawVertSeg(x, vBotY, vBotLen, t, outerCol, coreCol);
+                drawVertSeg(x + w - t, vBotY, vBotLen, t, outerCol, coreCol);
+                drawHorizSeg(hSegX, y + h - t, hSegLen, t, outerCol, coreCol);
+                if (up == 'W') {
+                    drawVertSeg(x + (w - t) / 2, vBotY, vBotLen, t, outerCol, coreCol);
+                }
+            } else if (up == 'M') {
+                drawVertSeg(x, vTopY, vTopLen, t, outerCol, coreCol);
+                drawVertSeg(x + w - t, vTopY, vTopLen, t, outerCol, coreCol);
+                drawVertSeg(x, vBotY, vBotLen, t, outerCol, coreCol);
+                drawVertSeg(x + w - t, vBotY, vBotLen, t, outerCol, coreCol);
+                drawHorizSeg(hSegX, y, hSegLen, t, outerCol, coreCol);
+                drawVertSeg(x + (w - t) / 2, vTopY, vTopLen, t, outerCol, coreCol);
+            } else {
+                // K / X
+                drawVertSeg(x, vTopY, vTopLen, t, outerCol, coreCol);
+                drawVertSeg(x, vBotY, vBotLen, t, outerCol, coreCol);
+                drawHorizSeg(hSegX, y + halfH - t / 2, hSegLen, t, outerCol, coreCol);
+                drawVertSeg(x + w - t, vTopY, vTopLen, t, outerCol, coreCol);
+                drawVertSeg(x + w - t, vBotY, vBotLen, t, outerCol, coreCol);
             }
         }
+        return;
     }
+
+    if (mask & 0x01) drawHorizSeg(hSegX, y, hSegLen, t, outerCol, coreCol);                 // A
+    if (mask & 0x02) drawVertSeg(x + w - t, vTopY, vTopLen, t, outerCol, coreCol);        // B
+    if (mask & 0x04) drawVertSeg(x + w - t, vBotY, vBotLen, t, outerCol, coreCol);        // C
+    if (mask & 0x08) drawHorizSeg(hSegX, y + h - t, hSegLen, t, outerCol, coreCol);         // D
+    if (mask & 0x10) drawVertSeg(x, vBotY, vBotLen, t, outerCol, coreCol);                // E
+    if (mask & 0x20) drawVertSeg(x, vTopY, vTopLen, t, outerCol, coreCol);                // F
+    if (mask & 0x40) drawHorizSeg(hSegX, y + halfH - t / 2, hSegLen, t, outerCol, coreCol); // G
+}
+
+void drawColon(int16_t x, int16_t y, int16_t h, int16_t dotSize, uint16_t outerCol, uint16_t coreCol) {
+    int16_t topY = y + (h * 30) / 100 - dotSize / 2;
+    int16_t botY = y + (h * 70) / 100 - dotSize / 2;
+
+    tft.fillRect(x, topY, dotSize, dotSize, outerCol);
+    tft.fillRect(x, botY, dotSize, dotSize, outerCol);
+    if (dotSize >= 6) {
+        tft.fillRect(x + 1, topY + 1, dotSize - 2, dotSize - 2, coreCol);
+        tft.fillRect(x + 1, botY + 1, dotSize - 2, dotSize - 2, coreCol);
+    }
+}
+
+void drawTopPillHeader() {
+    tft.fillRect(0, 0, 320, 62, COL_BLACK);
+
+    // Sleek rounded header pill matching reference UI
+    constexpr int16_t px = 6;
+    constexpr int16_t py = 8;
+    constexpr int16_t pw = 308;
+    constexpr int16_t ph = 44;
+    tft.fillRoundRect(px, py, pw, ph, 9, COL_PILL_BG);
+    tft.drawRoundRect(px, py, pw, ph, 9, COL_PILL_BORDER);
+
+    // Classical Bank / Institution Icon (left side of pill)
+    tft.fillTriangle(18, 24, 30, 16, 42, 24, COL_HDR_TEXT); // Pediment roof
+    tft.fillRect(19, 25, 22, 2, COL_HDR_TEXT);              // Architrave
+    tft.fillRect(21, 28, 2, 9, COL_HDR_TEXT);               // Pillar 1
+    tft.fillRect(26, 28, 2, 9, COL_HDR_TEXT);               // Pillar 2
+    tft.fillRect(32, 28, 2, 9, COL_HDR_TEXT);               // Pillar 3
+    tft.fillRect(37, 28, 2, 9, COL_HDR_TEXT);               // Pillar 4
+    tft.fillRect(19, 37, 22, 2, COL_HDR_TEXT);              // Upper plinth
+    tft.fillRect(17, 40, 26, 2, COL_HDR_TEXT);              // Base step
+
+    // Minimal sans-serif labels ("Counter" | "Now Serving")
+    tft.setFreeFont(&FreeSans12pt7b);
+    tft.setTextColor(COL_HDR_TEXT, COL_PILL_BG);
+    tft.setTextDatum(ML_DATUM);
+    tft.drawString("Counter", 50, 29);
+
+    // Vertical separator bar
+    tft.drawFastVLine(148, 16, 28, COL_HDR_DIV);
+
+    // Right section: "Now Serving"
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString("Now Serving", 231, 29);
+    tft.setFreeFont(nullptr);
 }
 
 void renderMainTokenBoard(const String& displayLine, bool flash) {
@@ -129,50 +225,63 @@ void renderMainTokenBoard(const String& displayLine, bool flash) {
     line.toUpperCase();
     if (line.isEmpty()) line = "C1: ---";
 
-    // Sum total matrix columns needed
-    int16_t totalCols = 0;
-    for (size_t i = 0; i < line.length(); ++i) {
-        totalCols += findGlyph(line[i]).cols;
-    }
+    // Compute per-character advance for clean sizing up to 306px width
+    int16_t digitW   = 41;
+    int16_t digitH   = 130;
+    int16_t segT     = 10;
+    int16_t charGap  = 6;
+    int16_t colonW   = 10;
+    int16_t spaceW   = 8;
 
-    // Choose crisp stepX/dotW to fit 304 px safely
-    int16_t stepX = 5;
-    int16_t dotW  = 4;
-    int16_t charGap = 5;
-    int16_t stepY = 13;
-    int16_t dotH  = 9;
-
-    auto calcWidth = [&](int16_t sx, int16_t dw, int16_t gap) -> int16_t {
-        int16_t w = 0;
+    auto measureLine = [&](int16_t dw, int16_t cw, int16_t sw, int16_t gap) -> int16_t {
+        int16_t total = 0;
         for (size_t i = 0; i < line.length(); ++i) {
-            uint8_t cols = findGlyph(line[i]).cols;
-            w += (cols - 1) * sx + dw;
-            if (i + 1 < line.length()) w += gap;
+            char ch = line[i];
+            if (ch == ':')      total += cw;
+            else if (ch == ' ') total += sw;
+            else                total += dw;
+            if (i + 1 < line.length()) {
+                // Tighter spacing right before ':' and after ' '
+                if (line[i + 1] == ':') total += 4;
+                else if (ch == ' ')     total += 0;
+                else                    total += gap;
+            }
         }
-        return w;
+        return total;
     };
 
-    int16_t totalW = calcWidth(stepX, dotW, charGap);
+    int16_t totalW = measureLine(digitW, colonW, spaceW, charGap);
     if (totalW > 304) {
-        stepX = 4; dotW = 3; charGap = 4; stepY = 12; dotH = 9;
-        totalW = calcWidth(stepX, dotW, charGap);
+        digitW = 35; digitH = 114; segT = 8; charGap = 5; colonW = 8; spaceW = 6;
+        totalW = measureLine(digitW, colonW, spaceW, charGap);
     }
-    if (totalW > 308) {
-        stepX = 3; dotW = 2; charGap = 3; stepY = 11; dotH = 8;
-        totalW = calcWidth(stepX, dotW, charGap);
+    if (totalW > 306) {
+        digitW = 30; digitH = 100; segT = 7; charGap = 4; colonW = 7; spaceW = 5;
+        totalW = measureLine(digitW, colonW, spaceW, charGap);
     }
 
-    int16_t glyphH = 10 * stepY + dotH;
     int16_t curX   = (320 - totalW) / 2;
-    int16_t startY = 64 + (170 - glyphH) / 2;
+    int16_t startY = 64 + (170 - digitH) / 2;
 
-    uint16_t outerCol = flash ? COL_FLASH_OUTER : COL_LED_OUTER;
-    uint16_t coreCol  = flash ? COL_FLASH_CORE  : COL_LED_CORE;
+    uint16_t outerCol = flash ? COL_FLASH_OUTER : COL_SEG_OUTER;
+    uint16_t coreCol  = flash ? COL_FLASH_CORE  : COL_SEG_CORE;
 
     for (size_t i = 0; i < line.length(); ++i) {
-        const GlyphDef& g = findGlyph(line[i]);
-        drawGlyph(curX, startY, stepX, stepY, dotW, dotH, g, outerCol, coreCol);
-        curX += (g.cols - 1) * stepX + dotW + charGap;
+        char ch = line[i];
+        if (ch == ':') {
+            drawColon(curX, startY, digitH, colonW, outerCol, coreCol);
+            curX += colonW;
+        } else if (ch == ' ') {
+            curX += spaceW;
+        } else {
+            drawSevenSegChar(curX, startY, digitW, digitH, segT, ch, outerCol, coreCol);
+            curX += digitW;
+        }
+
+        if (i + 1 < line.length()) {
+            if (line[i + 1] == ':') curX += 4;
+            else if (ch != ' ')     curX += charGap;
+        }
     }
 }
 } // namespace
@@ -360,13 +469,12 @@ void CydDisplay::service() {
 }
 
 void CydDisplay::renderDashboard() {
-    String tok, ctrNum, ctrHdr;
+    String tok, ctrNum;
     bool cliOk = false, authLock = false, busy = false, flash = false;
 
     if (xSemaphoreTake(mutex_, pdMS_TO_TICKS(50)) == pdTRUE) {
         tok      = token_;
         ctrNum   = counterNum_;
-        ctrHdr   = counterLabel_;
         cliOk    = clientConnected_;
         authLock = authLocked_;
         busy     = audioBusy_;
@@ -380,44 +488,37 @@ void CydDisplay::renderDashboard() {
     if (!uiInitialized_) {
         tft.fillScreen(COL_BLACK);
         lastMainDrawn   = "";
-        lastCtrHdrDrawn = "";
+        lastHeaderDrawn = false;
         lastFlashDrawn  = false;
         lastDotCol      = 0xFFFF;
         uiInitialized_  = true;
     }
 
-    // Header Line 1: COUNTER 01  |  Header Line 2: NOW SERVING
-    if (ctrHdr != lastCtrHdrDrawn) {
-        tft.fillRect(0, 0, 320, 60, COL_BLACK);
-        tft.setTextDatum(MC_DATUM);
-        tft.setTextColor(COL_COUNTER_HDR, COL_BLACK);
-        tft.drawString(ctrHdr, 160, 14, 2);
-
-        tft.setTextColor(COL_SERVING_HDR, COL_BLACK);
-        tft.drawString("NOW SERVING", 160, 39, 4);
-        tft.drawFastHLine(24, 58, 272, COL_DIVIDER);
-        lastCtrHdrDrawn = ctrHdr;
-        lastDotCol      = 0xFFFF; // Redraw corner dot over cleared header
+    if (!lastHeaderDrawn) {
+        drawTopPillHeader();
+        lastHeaderDrawn = true;
     }
 
-    // Tiny 3px status dot in top-right corner
-    uint16_t dotCol = authLock ? COL_DOT_ERR : (busy ? COL_DOT_AUDIO : (cliOk ? COL_DOT_ONLINE : COL_DOT_WAIT));
-    if (dotCol != lastDotCol) {
-        tft.fillCircle(308, 12, 3, dotCol);
-        lastDotCol = dotCol;
-    }
-
-    // Main LED Board: "C1: 001" (or "C1: ---")
+    // Main 7-Segment LED Board: "C1: 0000" / "C1: A012" / "C1: ---"
     String mainLine = "C" + ctrNum + ": " + tok;
     if (mainLine != lastMainDrawn || flash != lastFlashDrawn) {
         renderMainTokenBoard(mainLine, flash);
         lastMainDrawn  = mainLine;
         lastFlashDrawn = flash;
+        lastDotCol     = 0xFFFF; // Redraw tiny corner dot if cleared
+    }
+
+    // Tiny discrete 2px status indicator in bottom-right corner
+    uint16_t dotCol = authLock ? COL_DOT_ERR : (busy ? COL_DOT_AUDIO : (cliOk ? COL_DOT_ONLINE : COL_DOT_WAIT));
+    if (dotCol != lastDotCol) {
+        tft.fillCircle(314, 234, 2, dotCol);
+        lastDotCol = dotCol;
     }
 }
 
 void CydDisplay::showBootInfoScreen(const BootDisplayInfo& info) {
     uiInitialized_ = false;
+    tft.setFreeFont(nullptr);
     tft.fillScreen(COL_BOOT_BG);
 
     tft.fillRect(0, 0, 320, 30, COL_BOOT_CARD);
@@ -453,6 +554,7 @@ void CydDisplay::showBootInfoScreen(const BootDisplayInfo& info) {
 
 void CydDisplay::showOtaProgress(const String& title, uint8_t pct) {
     uiInitialized_ = false;
+    tft.setFreeFont(nullptr);
     tft.fillScreen(COL_BLACK);
     tft.setTextDatum(MC_DATUM);
     tft.setTextColor(COL_DOT_AUDIO, COL_BLACK);
