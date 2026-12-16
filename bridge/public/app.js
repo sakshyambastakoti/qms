@@ -636,7 +636,7 @@
     function incrementTokenString(tok) {
         const trimmed = String(tok || '').trim().toUpperCase();
         const m = trimmed.match(/^([A-Z]*)(\d+)$/);
-        if (!m) return '001';
+        if (!m) return '0001';
         const prefix = m[1];
         const digits = m[2];
         const nextNum = parseInt(digits, 10) + 1;

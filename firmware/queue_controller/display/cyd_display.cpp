@@ -181,53 +181,89 @@ void drawColon(int16_t x, int16_t y, int16_t h, int16_t dotSize, uint16_t outerC
     }
 }
 
-void drawTopPillHeader() {
-    tft.fillRect(0, 0, 320, 62, COL_BLACK);
+void drawTopHeaderBar() {
+    tft.fillRect(0, 0, 320, 60, COL_BLACK);
 
-    // Sleek rounded header pill matching reference UI
+    // Sharp-edged rectangular header bar (no rounded corners, no icon)
     constexpr int16_t px = 6;
     constexpr int16_t py = 8;
     constexpr int16_t pw = 308;
     constexpr int16_t ph = 44;
-    tft.fillRoundRect(px, py, pw, ph, 9, COL_PILL_BG);
-    tft.drawRoundRect(px, py, pw, ph, 9, COL_PILL_BORDER);
-
-    // Classical Bank / Institution Icon (left side of pill)
-    tft.fillTriangle(18, 24, 30, 16, 42, 24, COL_HDR_TEXT); // Pediment roof
-    tft.fillRect(19, 25, 22, 2, COL_HDR_TEXT);              // Architrave
-    tft.fillRect(21, 28, 2, 9, COL_HDR_TEXT);               // Pillar 1
-    tft.fillRect(26, 28, 2, 9, COL_HDR_TEXT);               // Pillar 2
-    tft.fillRect(32, 28, 2, 9, COL_HDR_TEXT);               // Pillar 3
-    tft.fillRect(37, 28, 2, 9, COL_HDR_TEXT);               // Pillar 4
-    tft.fillRect(19, 37, 22, 2, COL_HDR_TEXT);              // Upper plinth
-    tft.fillRect(17, 40, 26, 2, COL_HDR_TEXT);              // Base step
+    tft.fillRect(px, py, pw, ph, COL_PILL_BG);
+    tft.drawRect(px, py, pw, ph, COL_PILL_BORDER);
 
     // Minimal sans-serif labels ("Counter" | "Now Serving")
     tft.setFreeFont(&FreeSans12pt7b);
     tft.setTextColor(COL_HDR_TEXT, COL_PILL_BG);
-    tft.setTextDatum(ML_DATUM);
-    tft.drawString("Counter", 50, 29);
+    tft.setTextDatum(MC_DATUM);
+    tft.drawString("Counter", 83, 29);
 
-    // Vertical separator bar
-    tft.drawFastVLine(148, 16, 28, COL_HDR_DIV);
+    // Sharp vertical separator bar
+    tft.drawFastVLine(160, 15, 30, COL_HDR_DIV);
 
     // Right section: "Now Serving"
-    tft.setTextDatum(MC_DATUM);
-    tft.drawString("Now Serving", 231, 29);
+    tft.drawString("Now Serving", 237, 29);
     tft.setFreeFont(nullptr);
 }
 
+String formatTokenForBoard(const String& rawTok) {
+    String tok = rawTok;
+    tok.trim();
+    tok.toUpperCase();
+    if (tok.isEmpty() || tok == "---" || tok == "----") {
+        return "----";
+    }
+
+    // Pure numeric token -> always pad to 4 digits (e.g. "1" / "001" -> "0001")
+    bool allDigits = true;
+    for (size_t i = 0; i < tok.length(); ++i) {
+        if (!isDigit(tok[i])) {
+            allDigits = false;
+            break;
+        }
+    }
+    if (allDigits) {
+        while (tok.length() < 4) {
+            tok = "0" + tok;
+        }
+        return tok;
+    }
+
+    // Single-letter prefix + digits (e.g. "A1" -> "A001") -> 4-character token
+    if (tok.length() >= 2 && isAlpha(tok[0])) {
+        bool restDigits = true;
+        for (size_t i = 1; i < tok.length(); ++i) {
+            if (!isDigit(tok[i])) {
+                restDigits = false;
+                break;
+            }
+        }
+        if (restDigits) {
+            String digits = tok.substring(1);
+            while (digits.length() < 3) {
+                digits = "0" + digits;
+            }
+            return tok.substring(0, 1) + digits;
+        }
+    }
+
+    return tok;
+}
+
 void renderMainTokenBoard(const String& displayLine, bool flash) {
-    tft.fillRect(0, 62, 320, 178, COL_BLACK);
+    tft.fillRect(0, 60, 320, 180, COL_BLACK);
+
+    // Sharp outer frame matching the sharp header board
+    tft.drawRect(6, 56, 308, 178, COL_DIVIDER);
 
     String line = displayLine;
     line.trim();
     line.toUpperCase();
-    if (line.isEmpty()) line = "C1: ---";
+    if (line.isEmpty()) line = "C1: ----";
 
-    // Compute per-character advance for clean sizing up to 306px width
+    // Compute per-character advance for clean 4-digit sizing up to 304px width
     int16_t digitW   = 41;
-    int16_t digitH   = 130;
+    int16_t digitH   = 132;
     int16_t segT     = 10;
     int16_t charGap  = 6;
     int16_t colonW   = 10;
@@ -241,7 +277,6 @@ void renderMainTokenBoard(const String& displayLine, bool flash) {
             else if (ch == ' ') total += sw;
             else                total += dw;
             if (i + 1 < line.length()) {
-                // Tighter spacing right before ':' and after ' '
                 if (line[i + 1] == ':') total += 4;
                 else if (ch == ' ')     total += 0;
                 else                    total += gap;
@@ -251,17 +286,17 @@ void renderMainTokenBoard(const String& displayLine, bool flash) {
     };
 
     int16_t totalW = measureLine(digitW, colonW, spaceW, charGap);
-    if (totalW > 304) {
+    if (totalW > 300) {
         digitW = 35; digitH = 114; segT = 8; charGap = 5; colonW = 8; spaceW = 6;
         totalW = measureLine(digitW, colonW, spaceW, charGap);
     }
-    if (totalW > 306) {
+    if (totalW > 302) {
         digitW = 30; digitH = 100; segT = 7; charGap = 4; colonW = 7; spaceW = 5;
         totalW = measureLine(digitW, colonW, spaceW, charGap);
     }
 
     int16_t curX   = (320 - totalW) / 2;
-    int16_t startY = 64 + (170 - digitH) / 2;
+    int16_t startY = 60 + (170 - digitH) / 2;
 
     uint16_t outerCol = flash ? COL_FLASH_OUTER : COL_SEG_OUTER;
     uint16_t coreCol  = flash ? COL_FLASH_CORE  : COL_SEG_CORE;
@@ -495,12 +530,12 @@ void CydDisplay::renderDashboard() {
     }
 
     if (!lastHeaderDrawn) {
-        drawTopPillHeader();
+        drawTopHeaderBar();
         lastHeaderDrawn = true;
     }
 
-    // Main 7-Segment LED Board: "C1: 0000" / "C1: A012" / "C1: ---"
-    String mainLine = "C" + ctrNum + ": " + tok;
+    // Main 7-Segment LED Board: always 4-digit formatted (e.g. "C1: 0001" / "C1: A012" / "C1: ----")
+    String mainLine = "C" + ctrNum + ": " + formatTokenForBoard(tok);
     if (mainLine != lastMainDrawn || flash != lastFlashDrawn) {
         renderMainTokenBoard(mainLine, flash);
         lastMainDrawn  = mainLine;
@@ -511,7 +546,7 @@ void CydDisplay::renderDashboard() {
     // Tiny discrete 2px status indicator in bottom-right corner
     uint16_t dotCol = authLock ? COL_DOT_ERR : (busy ? COL_DOT_AUDIO : (cliOk ? COL_DOT_ONLINE : COL_DOT_WAIT));
     if (dotCol != lastDotCol) {
-        tft.fillCircle(314, 234, 2, dotCol);
+        tft.fillCircle(314, 236, 2, dotCol);
         lastDotCol = dotCol;
     }
 }
