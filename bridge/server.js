@@ -6,6 +6,7 @@ import { WebSocketServer } from 'ws';
 import { hasPinConfigured, loadPinDpapi, savePinDpapi } from './lib/dpapi.js';
 import { EspClient } from './lib/espClient.js';
 import { VoiceEngine } from './lib/voiceEngine.js';
+import { QmsStore } from './lib/qmsStore.js';
 import { parseWavToFloat32Mono, normalizeAndResampleTo16kPcm } from './lib/pcmUtils.js';
 
 const PUBLIC_DIR = path.resolve(import.meta.dirname, 'public');
@@ -36,6 +37,11 @@ export function createBridgeServer(options = {}) {
     const voiceEngine = options.voiceEngine || new VoiceEngine();
     voiceEngine.ensureDirs();
 
+    const qmsStore = options.qmsStore || new QmsStore({
+        persist: options.persistQms !== false,
+        filePath: options.qmsFilePath
+    });
+
     const espClient = options.espClient || new EspClient({
         espBaseUrl: options.espBaseUrl,
         enableNetsh: options.enableNetsh,
@@ -43,8 +49,8 @@ export function createBridgeServer(options = {}) {
     });
 
     const state = {
-        currentVoice: 'en-female',
-        currentCounter: '01',
+        currentVoice: qmsStore.state.settings.defaultVoice || 'en-female',
+        currentCounter: qmsStore.state.counters[0]?.number || '01',
         currentToken: '---',
         shiftLocked: false,
         audioQueue: Promise.resolve()
@@ -71,8 +77,43 @@ export function createBridgeServer(options = {}) {
             currentToken: state.currentToken,
             shiftLocked: state.shiftLocked,
             dpapiConfigured: hasPinConfigured(),
-            voices: voiceEngine.listVoices()
+            voices: voiceEngine.listVoices(),
+            qms: qmsStore.getSnapshot()
         };
+    }
+
+    async function dispatchDisplayAndVoice({ token, counter, flash = true, announce = true, voice }) {
+        const chosenVoice = voice || state.currentVoice;
+        const chosenCounter = String(counter || state.currentCounter).trim() || '01';
+        const requestId = makeRequestId();
+
+        state.currentCounter = chosenCounter;
+        state.currentVoice = chosenVoice;
+        state.currentToken = token;
+
+        let displayDelivered = false;
+        let espResp = null;
+        let displayError = null;
+        try {
+            espResp = await espClient.sendToken({ requestId, token, counter: chosenCounter, flash });
+            displayDelivered = true;
+        } catch (err) {
+            displayError = err?.message || 'Display unavailable';
+        }
+
+        broadcastUi('token', { token, counter: chosenCounter, requestId, espResp, displayDelivered });
+
+        if (announce && token !== '---' && displayDelivered) {
+            enqueueAudioTask(async () => {
+                const { pcm, source } = await voiceEngine.synthesizeTokenAnnouncement(token, chosenCounter, chosenVoice);
+                await espClient.sendAudioClip(pcm, `${requestId}-aud`);
+                broadcastUi('audio_sent', { token, source, bytes: pcm.length });
+            }).catch((err) => {
+                broadcastUi('error', { message: `Audio error: ${err.message}` });
+            });
+        }
+
+        return { requestId, displayDelivered, displayError, espResp };
     }
 
     function isHostValid(req) {
@@ -148,6 +189,160 @@ export function createBridgeServer(options = {}) {
 
             if (req.method === 'GET' && pathname === '/api/bridge/voices') {
                 return sendJson(res, 200, { ok: true, voices: voiceEngine.listVoices() });
+            }
+
+            // --- QMS Queue & Admin API ---
+            if (req.method === 'GET' && pathname === '/api/qms/state') {
+                return sendJson(res, 200, { ok: true, qms: qmsStore.getSnapshot() });
+            }
+
+            if (req.method === 'POST' && pathname === '/api/qms/tickets') {
+                const raw = await readBodyBuffer(req, 8192);
+                const body = JSON.parse(raw.toString('utf8') || '{}');
+                const ticket = qmsStore.issueTicket({
+                    serviceId: body.serviceId,
+                    priority: body.priority,
+                    note: body.note
+                });
+                const qms = qmsStore.getSnapshot();
+                broadcastUi('qms', qms);
+                return sendJson(res, 200, { ok: true, ticket, qms });
+            }
+
+            if (req.method === 'POST' && pathname === '/api/qms/tickets/call-next') {
+                const raw = await readBodyBuffer(req, 8192);
+                const body = JSON.parse(raw.toString('utf8') || '{}');
+                const counter = String(body.counter || state.currentCounter || '01').trim() || '01';
+                const ticket = qmsStore.callNext({ counter, serviceId: body.serviceId || 'all' });
+                if (!ticket) {
+                    return sendJson(res, 200, { ok: true, empty: true, qms: qmsStore.getSnapshot() });
+                }
+                const announce = body.announce !== undefined ? Boolean(body.announce) : qmsStore.state.settings.autoAnnounce;
+                const dispatch = await dispatchDisplayAndVoice({
+                    token: ticket.token,
+                    counter,
+                    flash: true,
+                    announce,
+                    voice: body.voice
+                });
+                const qms = qmsStore.getSnapshot();
+                broadcastUi('qms', qms);
+                return sendJson(res, 200, { ok: true, ticket, ...dispatch, qms });
+            }
+
+            if (req.method === 'POST' && pathname === '/api/qms/tickets/call') {
+                const raw = await readBodyBuffer(req, 8192);
+                const body = JSON.parse(raw.toString('utf8') || '{}');
+                const counter = String(body.counter || state.currentCounter || '01').trim() || '01';
+                const ticket = qmsStore.callTicket(body.ticketId, { counter });
+                const announce = body.announce !== undefined ? Boolean(body.announce) : qmsStore.state.settings.autoAnnounce;
+                const dispatch = await dispatchDisplayAndVoice({
+                    token: ticket.token,
+                    counter,
+                    flash: true,
+                    announce,
+                    voice: body.voice
+                });
+                const qms = qmsStore.getSnapshot();
+                broadcastUi('qms', qms);
+                return sendJson(res, 200, { ok: true, ticket, ...dispatch, qms });
+            }
+
+            if (req.method === 'POST' && pathname === '/api/qms/tickets/status') {
+                const raw = await readBodyBuffer(req, 8192);
+                const body = JSON.parse(raw.toString('utf8') || '{}');
+                const ticket = qmsStore.updateTicketStatus(body.ticketId, body.status);
+                if (body.status !== 'waiting' && state.currentToken === ticket.token) {
+                    state.currentToken = '---';
+                    await dispatchDisplayAndVoice({ token: '---', counter: state.currentCounter, flash: false, announce: false });
+                }
+                const qms = qmsStore.getSnapshot();
+                broadcastUi('qms', qms);
+                return sendJson(res, 200, { ok: true, ticket, qms });
+            }
+
+            if (req.method === 'POST' && pathname === '/api/qms/tickets/clear') {
+                const raw = await readBodyBuffer(req, 4096);
+                const body = JSON.parse(raw.toString('utf8') || '{}');
+                const counter = String(body.counter || state.currentCounter || '01').trim() || '01';
+                qmsStore.completeCounterServing(counter);
+                const dispatch = await dispatchDisplayAndVoice({ token: '---', counter, flash: false, announce: false });
+                const qms = qmsStore.getSnapshot();
+                broadcastUi('qms', qms);
+                return sendJson(res, 200, { ok: true, ...dispatch, qms });
+            }
+
+            if (req.method === 'POST' && pathname === '/api/qms/admin/services') {
+                const raw = await readBodyBuffer(req, 8192);
+                const body = JSON.parse(raw.toString('utf8') || '{}');
+                const service = qmsStore.saveService(body);
+                const qms = qmsStore.getSnapshot();
+                broadcastUi('qms', qms);
+                return sendJson(res, 200, { ok: true, service, qms });
+            }
+
+            if (req.method === 'POST' && pathname === '/api/qms/admin/services/delete') {
+                const raw = await readBodyBuffer(req, 4096);
+                const body = JSON.parse(raw.toString('utf8') || '{}');
+                qmsStore.deleteService(body.id);
+                const qms = qmsStore.getSnapshot();
+                broadcastUi('qms', qms);
+                return sendJson(res, 200, { ok: true, qms });
+            }
+
+            if (req.method === 'POST' && pathname === '/api/qms/admin/counters') {
+                const raw = await readBodyBuffer(req, 8192);
+                const body = JSON.parse(raw.toString('utf8') || '{}');
+                const counter = qmsStore.saveCounter(body);
+                const qms = qmsStore.getSnapshot();
+                broadcastUi('qms', qms);
+                return sendJson(res, 200, { ok: true, counter, qms });
+            }
+
+            if (req.method === 'POST' && pathname === '/api/qms/admin/counters/delete') {
+                const raw = await readBodyBuffer(req, 4096);
+                const body = JSON.parse(raw.toString('utf8') || '{}');
+                qmsStore.deleteCounter(body.id);
+                const qms = qmsStore.getSnapshot();
+                broadcastUi('qms', qms);
+                return sendJson(res, 200, { ok: true, qms });
+            }
+
+            if (req.method === 'POST' && pathname === '/api/qms/admin/settings') {
+                const raw = await readBodyBuffer(req, 8192);
+                const body = JSON.parse(raw.toString('utf8') || '{}');
+                const settings = qmsStore.updateSettings(body);
+                if (settings.defaultVoice) state.currentVoice = settings.defaultVoice;
+
+                let displaySynced = false;
+                const espCfg = {};
+                if (body.volumePct !== undefined) espCfg.volume_pct = settings.volumePct;
+                if (body.brightnessPct !== undefined) espCfg.brightness_pct = settings.brightnessPct;
+                if (body.counterLabel !== undefined) espCfg.counter_label = settings.counterLabel;
+                if (Object.keys(espCfg).length > 0) {
+                    espCfg.save = true;
+                    try {
+                        await espClient.sendConfig(espCfg);
+                        displaySynced = true;
+                    } catch {
+                        displaySynced = false;
+                    }
+                }
+                const qms = qmsStore.getSnapshot();
+                broadcastUi('qms', qms);
+                return sendJson(res, 200, { ok: true, settings, displaySynced, qms });
+            }
+
+            if (req.method === 'POST' && pathname === '/api/qms/admin/reset') {
+                const raw = await readBodyBuffer(req, 4096);
+                const body = JSON.parse(raw.toString('utf8') || '{}');
+                qmsStore.resetDay({
+                    clearHistory: Boolean(body.clearHistory),
+                    resetSequences: body.resetSequences !== false
+                });
+                const qms = qmsStore.getSnapshot();
+                broadcastUi('qms', qms);
+                return sendJson(res, 200, { ok: true, qms });
             }
 
             if (req.method === 'POST' && pathname === '/api/bridge/token') {
